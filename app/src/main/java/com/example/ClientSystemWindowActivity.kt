@@ -8,14 +8,12 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.util.Log
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -26,27 +24,17 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
-import androidx.compose.material.icons.filled.Bolt
-import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.DesktopWindows
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.SwapHoriz
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -60,62 +48,43 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
-import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.BaseClientCodeRegistry
 import com.example.data.BigInt21Engine
 import com.example.data.BuiltInTcgCatalog
-import com.example.data.CardTemplate
 import com.example.data.ClientNode
-import com.example.data.FirestoreGameStateManager
-import com.example.data.SerializedGameBoardState
-import com.example.data.SyncClientSeat
-import com.example.data.TurnPhase
-import com.example.ui.components.AttackImpactVfxEvent
-import com.example.ui.components.BaseClientCodeBootPanel
-import com.example.ui.components.BossSummonCutInEvent
-import com.example.ui.components.CanvasGameBoard
+import com.example.data.RegistryAssetLoader
+import com.example.engine.ClientBoardMode
+import com.example.engine.ClientRenderSpaceMode
+import com.example.engine.ClientSessionPlayReducer
+import com.example.engine.ClientSessionPlayState
+import com.example.engine.EphemeralClientSession
+import com.example.engine.EphemeralClientSessionManager
+import com.example.engine.OnDemandClientRuntimeReducer
+import com.example.ui.components.ClientSessionHandDock
 import com.example.ui.components.DuelDiskLpCounterBar
-import com.example.ui.components.DuelVfxOverlay
-import com.example.ui.components.IlluminatedDuelDiskPhaseStrip
-import com.example.ui.components.PhaseSweepBannerEvent
-import com.example.ui.theme.CrimsonAlert
-import com.example.ui.theme.DuelArenaAtmosphere
-import com.example.ui.theme.EmeraldReady
-import com.example.ui.theme.HolographicArenaFloorCanvas
+import com.example.ui.components.MultiSpaceClientViewport
+import com.example.ui.theme.ElectricCyan
 import com.example.ui.theme.MyApplicationTheme
-import com.example.ui.theme.RadiantGold
-import com.example.ui.theme.duelDiskPlate
-import com.example.ui.theme.rememberChamferedDuelShape
-import com.google.firebase.Firebase
-import com.google.firebase.auth.auth
-import kotlinx.coroutines.flow.catch
-import kotlinx.coroutines.launch
 
 /**
  * Helper for launching a TCG Client's system in a separate Android window / multi-task document,
  * or dispatching to an external installed client / repository URI.
  */
 object ClientWindowLauncher {
+    private const val TAG = "ClientWindowLauncher"
     const val EXTRA_CLIENT_ID = "extra_client_id"
     const val EXTRA_CLIENT_NAME = "extra_client_name"
     const val EXTRA_CLIENT_TYPE = "extra_client_type"
@@ -135,7 +104,7 @@ object ClientWindowLauncher {
     fun openClientSystemWindow(
         context: Context,
         client: ClientNode? = null,
-        baseVariantId: String = client?.baseVariantId ?: "EDOPRO_BASE_MR5",
+        baseVariantId: String = client?.baseVariantId ?: "ULTIMATE_TCG_WIP",
         activeMatchId: String? = null,
         openInAdjacentWindow: Boolean = true,
         openAsSeparateDocumentTask: Boolean = true
@@ -198,10 +167,10 @@ object ClientWindowLauncher {
                 }
                 context.startActivity(viewIntent)
                 return
-            } catch (_: ActivityNotFoundException) {
-                // Fall back to the built-in separate ClientSystemWindowActivity
-            } catch (_: Exception) {
-                // Fall back to the built-in separate ClientSystemWindowActivity
+            } catch (e: ActivityNotFoundException) {
+                Log.w(TAG, "No external handler for URI '$trimmed'; falling back to separate window", e)
+            } catch (e: Exception) {
+                Log.w(TAG, "Error launching external URI '$trimmed'; falling back to separate window", e)
             }
         }
         openClientSystemWindow(
@@ -223,39 +192,39 @@ object ClientWindowLauncher {
             }
             context.startActivity(viewIntent)
             true
-        } catch (_: ActivityNotFoundException) {
+        } catch (e: ActivityNotFoundException) {
+            Log.w(TAG, "No activity found to handle URI: $targetUri", e)
             false
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to dispatch URI: $targetUri", e)
             false
         }
     }
 }
 
 /**
- * Standalone multi-window Activity hosting the unified Solid Vision Battle City tabletop
- * in a separate Android task/window (`android:resizeableActivity="true"`, `FLAG_ACTIVITY_NEW_DOCUMENT`).
+ * Standalone multi-window Activity hosting an ephemeral on-demand TCG client session
+ * across 3D Space, 2.5D Space, and 2D Playmat, automatically purging its temp cache on exit/destroy.
  */
 class ClientSystemWindowActivity : ComponentActivity() {
+    private lateinit var ephemeralSessionManager: EphemeralClientSessionManager
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        ephemeralSessionManager = EphemeralClientSessionManager(cacheDir)
 
         val initialBaseVariantId = intent.getStringExtra(ClientWindowLauncher.EXTRA_BASE_VARIANT_ID)
-            ?: "EDOPRO_BASE_MR5"
+            ?: "ULTIMATE_TCG_WIP"
         val initialClientName = intent.getStringExtra(ClientWindowLauncher.EXTRA_CLIENT_NAME)
             ?: BuiltInTcgCatalog.systemUiProfileFor(initialBaseVariantId).clientDisplayName
-        val initialClientType = intent.getStringExtra(ClientWindowLauncher.EXTRA_CLIENT_TYPE)
-            ?: BuiltInTcgCatalog.systemUiProfileFor(initialBaseVariantId).systemTitle
-        val initialEndpoint = intent.getStringExtra(ClientWindowLauncher.EXTRA_ENDPOINT_URI)
-            ?: BuiltInTcgCatalog.systemUiProfileFor(initialBaseVariantId).endpointOrRepoUri
         val initialProtocolVer = intent.getStringExtra(ClientWindowLauncher.EXTRA_PROTOCOL_VERSION)
             ?: BuiltInTcgCatalog.findBaseSpec(initialBaseVariantId).protocolVersion
-        val initialActiveMatchId = intent.getStringExtra(ClientWindowLauncher.EXTRA_ACTIVE_MATCH_ID)
 
         setContent {
-            var activeBaseVariantId by rememberSaveable { mutableStateOf(initialBaseVariantId) }
-            LaunchedEffect(activeBaseVariantId, initialClientName) {
-                val profile = BuiltInTcgCatalog.systemUiProfileFor(activeBaseVariantId)
+            var activeClientId by rememberSaveable { mutableStateOf(initialBaseVariantId) }
+            LaunchedEffect(activeClientId, initialClientName) {
+                val profile = BuiltInTcgCatalog.systemUiProfileFor(activeClientId)
                 val taskTitle = "$initialClientName (${profile.hudBadgeLabel})"
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                     setTaskDescription(
@@ -268,99 +237,84 @@ class ClientSystemWindowActivity : ComponentActivity() {
                     setTaskDescription(ActivityManager.TaskDescription(taskTitle))
                 }
             }
-            MyApplicationTheme(baseVariantId = activeBaseVariantId) {
+            MyApplicationTheme(baseVariantId = activeClientId) {
                 ClientSystemStandaloneScreen(
-                    activeBaseVariantId = activeBaseVariantId,
+                    ephemeralSessionManager = ephemeralSessionManager,
+                    activeClientId = activeClientId,
                     initialClientName = initialClientName,
-                    initialClientType = initialClientType,
-                    initialEndpoint = initialEndpoint,
                     initialProtocolVersion = initialProtocolVer,
-                    activeMatchId = initialActiveMatchId,
-                    onSwitchSystem = { activeBaseVariantId = it },
-                    onCloseWindow = { finish() }
+                    onSwitchSystem = { activeClientId = it },
+                    onCloseAndPurgeWindow = {
+                        ephemeralSessionManager.closeAndPurgeActiveSession()
+                        finish()
+                    }
                 )
             }
         }
+    }
+
+    override fun onDestroy() {
+        try {
+            if (::ephemeralSessionManager.isInitialized) {
+                ephemeralSessionManager.closeAndPurgeActiveSession()
+            }
+        } catch (e: Exception) {
+            Log.w("ClientSystemWindow", "Error purging ephemeral session on destroy", e)
+        }
+        super.onDestroy()
     }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ClientSystemStandaloneScreen(
-    activeBaseVariantId: String,
+    ephemeralSessionManager: EphemeralClientSessionManager,
+    activeClientId: String,
     initialClientName: String,
-    initialClientType: String,
-    initialEndpoint: String,
     initialProtocolVersion: String,
-    activeMatchId: String? = null,
     onSwitchSystem: (String) -> Unit,
-    onCloseWindow: () -> Unit
+    onCloseAndPurgeWindow: () -> Unit
 ) {
     val context = LocalContext.current
-    val coroutineScope = rememberCoroutineScope()
-    val isSignedIn = remember { Firebase.auth.currentUser != null }
-    val gameStateManager = remember(context, isSignedIn) {
-        if (isSignedIn) FirestoreGameStateManager(context) else null
-    }
+    val registryBundle = remember(context) { RegistryAssetLoader.loadAll(context) }
 
-    val baseSpec = BuiltInTcgCatalog.findBaseSpec(activeBaseVariantId)
-    val baseBootSpec = remember(activeBaseVariantId) {
-        BaseClientCodeRegistry.findForBaseVariant(activeBaseVariantId)
-    }
-    val uiProfile = BuiltInTcgCatalog.systemUiProfileFor(activeBaseVariantId)
+    val baseSpec = BuiltInTcgCatalog.findBaseSpec(activeClientId)
+    val uiProfile = BuiltInTcgCatalog.systemUiProfileFor(activeClientId)
     val accentColor = Color(uiProfile.accentHex)
 
-    var showUpstreamBootPanel by rememberSaveable(activeBaseVariantId) { mutableStateOf(false) }
-    var turnNumber by rememberSaveable(activeBaseVariantId) { mutableLongStateOf(1L) }
-    var currentPhase by rememberSaveable(activeBaseVariantId) { mutableStateOf(TurnPhase.MAIN) }
-    var hostLife by rememberSaveable(activeBaseVariantId) { mutableLongStateOf(baseSpec.startingLife) }
-    var opponentLife by rememberSaveable(activeBaseVariantId) { mutableLongStateOf(baseSpec.startingLife) }
-    var syncedBoardState by remember(activeBaseVariantId) { mutableStateOf<SerializedGameBoardState?>(null) }
+    var activeSession by remember { mutableStateOf<EphemeralClientSession?>(null) }
+    var playState by remember { mutableStateOf<ClientSessionPlayState?>(null) }
+    var ephemeralDiskBytes by remember { mutableLongStateOf(0L) }
 
-    var bossCutIn by remember { mutableStateOf<BossSummonCutInEvent?>(null) }
-    var phaseBanner by remember { mutableStateOf<PhaseSweepBannerEvent?>(null) }
-    var attackImpact by remember { mutableStateOf<AttackImpactVfxEvent?>(null) }
+    LaunchedEffect(activeClientId) {
+        val blueprint = registryBundle.tcgCatalog.firstOrNull {
+            it.id.equals(activeClientId, ignoreCase = true)
+        }
+        val pack = registryBundle.federatedCardPacks.firstOrNull {
+            it.targetClientId.equals(activeClientId, ignoreCase = true)
+        }
+        val mounted = ephemeralSessionManager.mountClientSession(
+            clientId = blueprint?.id ?: activeClientId,
+            clientName = blueprint?.name ?: initialClientName,
+            clientCategory = blueprint?.category ?: "CUSTOM_CLONE",
+            blueprint = blueprint,
+            activePack = pack
+        )
+        activeSession = mounted
+        val basePlayState = ClientSessionPlayReducer.createInitialPlayState(
+            session = mounted,
+            blueprint = blueprint,
+            activePack = pack
+        )
+        playState = OnDemandClientRuntimeReducer.initializeForManifest(
+            baseState = basePlayState,
+            manifest = mounted.ruleManifest
+        )
+        ephemeralDiskBytes = ephemeralSessionManager.getCurrentEphemeralDiskBytes()
+    }
 
-    val handCards = remember(activeBaseVariantId) {
-        mutableStateListOf<CardTemplate>().apply {
-            addAll(BuiltInTcgCatalog.cardsForVariant(activeBaseVariantId))
-        }
-    }
-    val hostUnits = remember(activeBaseVariantId) {
-        mutableStateListOf<CardTemplate>().apply {
-            BuiltInTcgCatalog.cardsForVariant(activeBaseVariantId).firstOrNull()?.let { add(it) }
-        }
-    }
-    val opponentUnits = remember(activeBaseVariantId) {
-        mutableStateListOf<CardTemplate>().apply {
-            BuiltInTcgCatalog.cardsForVariant(activeBaseVariantId).getOrNull(1)?.let { add(it) }
-        }
-    }
-
-    // Optional live Firestore sync ONLY when authenticated and paired with a real match ID
-    LaunchedEffect(activeMatchId, isSignedIn, activeBaseVariantId) {
-        val roomId = activeMatchId?.trim().orEmpty()
-        val manager = gameStateManager
-        if (isSignedIn && manager != null && roomId.isNotBlank() && !roomId.startsWith("local_")) {
-            manager.attachClientToMatch(
-                matchId = roomId,
-                clientSeat = SyncClientSeat.CLIENT_2_PEER,
-                clientLabel = "$initialClientName (Window)"
-            )
-            manager.observeMatchSyncState(
-                matchId = roomId,
-                localSeat = SyncClientSeat.CLIENT_2_PEER,
-                localClientName = "$initialClientName (Window)"
-            ).catch { /* Ignore offline/unauthenticated snapshot errors */ }
-                .collect { remoteSync ->
-                    if (remoteSync.isAttached) {
-                        hostLife = remoteSync.hostLife
-                        opponentLife = remoteSync.opponentLife
-                        turnNumber = remoteSync.turnNumber
-                        syncedBoardState = remoteSync.toSerializedGameBoardState()
-                    }
-                }
-        }
+    BackHandler {
+        onCloseAndPurgeWindow()
     }
 
     Scaffold(
@@ -369,12 +323,12 @@ fun ClientSystemStandaloneScreen(
             TopAppBar(
                 navigationIcon = {
                     IconButton(
-                        onClick = onCloseWindow,
+                        onClick = onCloseAndPurgeWindow,
                         modifier = Modifier.testTag("close_client_window_button")
                     ) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = "Return to NexusTCG Hub",
+                            contentDescription = "Close Window and Purge Temp",
                             tint = MaterialTheme.colorScheme.onSurface
                         )
                     }
@@ -392,7 +346,7 @@ fun ClientSystemStandaloneScreen(
                                 modifier = Modifier.size(16.dp)
                             )
                             Text(
-                                text = uiProfile.windowModeTitle,
+                                text = activeSession?.clientName ?: uiProfile.windowModeTitle,
                                 style = MaterialTheme.typography.titleMedium,
                                 color = MaterialTheme.colorScheme.onSurface,
                                 fontWeight = FontWeight.Bold,
@@ -401,7 +355,7 @@ fun ClientSystemStandaloneScreen(
                             )
                         }
                         Text(
-                            text = "SOLID VISION WINDOW • ${uiProfile.hudBadgeLabel} • v$initialProtocolVersion",
+                            text = "EPHEMERAL WINDOW • ${activeSession?.activeRenderSpace?.label ?: "2D Playmat"} • v$initialProtocolVersion",
                             style = MaterialTheme.typography.labelSmall,
                             color = accentColor,
                             maxLines = 1,
@@ -410,24 +364,12 @@ fun ClientSystemStandaloneScreen(
                     }
                 },
                 actions = {
-                    if (baseBootSpec != null) {
-                        IconButton(
-                            onClick = { showUpstreamBootPanel = !showUpstreamBootPanel },
-                            modifier = Modifier.testTag("window_toggle_boot_spec_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Code,
-                                contentDescription = "Toggle Upstream Source Spec",
-                                tint = if (showUpstreamBootPanel) RadiantGold else accentColor
-                            )
-                        }
-                    }
                     OutlinedButton(
                         onClick = {
                             ClientWindowLauncher.openExternalOrSeparateWindow(
                                 context = context,
                                 uriString = baseSpec.sourceRepoUrl,
-                                fallbackBaseVariantId = activeBaseVariantId
+                                fallbackBaseVariantId = activeClientId
                             )
                         },
                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
@@ -448,362 +390,182 @@ fun ClientSystemStandaloneScreen(
             )
         }
     ) { innerPadding ->
-        LazyColumn(
+        val mountedSession = activeSession
+        val currentPlayState = playState
+        Column(
             modifier = Modifier
                 .fillMaxSize()
+                .background(Color(0xFF0A0E17))
                 .padding(innerPadding)
-                .testTag("client_system_window_root"),
-            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+                .testTag("client_system_window_root")
         ) {
-            // 1. Compact System Switcher Strip
-            item {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    BuiltInTcgCatalog.baseVariants.forEach { spec ->
-                        FilterChip(
-                            selected = spec.baseVariantId == activeBaseVariantId,
-                            onClick = { onSwitchSystem(spec.baseVariantId) },
-                            label = {
-                                Text(
-                                    text = when (spec.baseVariantId) {
-                                        "EDOPRO_BASE_MR5" -> "EDOPro MR5"
-                                        "EDOPRO_CUSTOM_FORK" -> "EDOPro 21d"
-                                        "FORGE_MTG_BASE" -> "Forge MTG"
-                                        "FORGE_CUSTOM_CLONE" -> "Forge 21d"
-                                        "HYBRID_FORGE_EDOPRO_MIX" -> "Hybrid Mix"
-                                        "AETHER_MANA_V1" -> "AetherMana"
-                                        "CYBER_OVERDRIVE_V2" -> "CyberOverdrive"
-                                        else -> "ChronosRift"
-                                    },
-                                    style = MaterialTheme.typography.labelSmall
-                                )
-                            },
-                            leadingIcon = {
-                                Icon(
-                                    imageVector = Icons.Default.SwapHoriz,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(14.dp)
-                                )
-                            },
-                            modifier = Modifier.testTag("window_switch_system_${spec.baseVariantId}")
-                        )
-                    }
+            // Compact Client Switcher Strip (switching purges previous temp session before mounting next)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = 10.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                val quickClients = listOf(
+                    "ULTIMATE_TCG_WIP" to "Unique 3D",
+                    "EDOPRO_BASE_MR5" to "EDOPro MR5",
+                    "FORGE_MTG_BASE" to "Forge MTG",
+                    "HYBRID_FORGE_EDOPRO_MIX" to "Hybrid Mix"
+                )
+                quickClients.forEach { (id, label) ->
+                    FilterChip(
+                        selected = id.equals(activeClientId, ignoreCase = true),
+                        onClick = { onSwitchSystem(id) },
+                        label = { Text(label, style = MaterialTheme.typography.labelSmall) },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Default.SwapHoriz,
+                                contentDescription = null,
+                                modifier = Modifier.size(14.dp)
+                            )
+                        },
+                        modifier = Modifier.testTag("window_switch_system_$id")
+                    )
                 }
             }
 
-            // Optional collapsible upstream source reference for locked Base Clients
-            if (baseBootSpec != null && showUpstreamBootPanel) {
-                item(key = "base_boot_${baseBootSpec.baseVariantId}") {
-                    AnimatedVisibility(visible = showUpstreamBootPanel) {
-                        BaseClientCodeBootPanel(
-                            bootSpec = baseBootSpec,
-                            completedStageCount = baseBootSpec.stages.size,
-                            isBooting = false,
-                            bootElapsedMs = 0L,
-                            accentColor = accentColor,
-                            onRerunRepoBoot = {},
-                            onLaunchSchemeOrExternalRepo = { uri ->
-                                ClientWindowLauncher.tryDispatchSchemeOrSourceUri(context, uri)
-                            }
-                        )
-                    }
+            if (mountedSession != null && currentPlayState != null) {
+                val startingLife = remember(mountedSession.sessionId) {
+                    currentPlayState.playerLife.coerceAtLeast(1L)
                 }
-            }
+                val supportsElevation = ClientRenderSpaceMode.ARENA_3D in mountedSession.supportedRenderSpaces ||
+                    ClientRenderSpaceMode.SPACE_2_5D in mountedSession.supportedRenderSpaces
 
-            // 2. Unified Solid Vision Duel Disk LP Counter Bar
-            item {
-                DuelDiskLpCounterBar(
-                    hostName = initialClientName,
-                    opponentName = "Opponent (${uiProfile.hudBadgeLabel})",
-                    hostLife = hostLife,
-                    opponentLife = opponentLife,
-                    startingLife = baseSpec.startingLife,
-                    turnNumber = turnNumber,
-                    activePhaseCode = currentPhase.code,
-                    accentColor = accentColor
-                )
-            }
+                Box(modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)) {
+                    DuelDiskLpCounterBar(
+                        hostName = mountedSession.clientName,
+                        opponentName = "Opponent AI",
+                        hostLife = currentPlayState.playerLife,
+                        opponentLife = currentPlayState.opponentLife,
+                        startingLife = startingLife,
+                        turnNumber = currentPlayState.turnNumber.toLong(),
+                        activePhaseCode = currentPlayState.currentPhase.code,
+                        accentColor = ElectricCyan
+                    )
+                }
 
-            // 3. Illuminated Duel Disk Phase Strip (DP -> SP -> MP1 -> BP -> MP2 -> EP)
-            item {
-                IlluminatedDuelDiskPhaseStrip(
-                    activePhase = currentPhase,
-                    accentColor = accentColor,
-                    onSelectPhase = { nextPhase ->
-                        currentPhase = nextPhase
-                        phaseBanner = PhaseSweepBannerEvent(
-                            phaseTitle = nextPhase.displayName,
-                            phaseCode = nextPhase.code,
-                            turnNumber = turnNumber
-                        )
-                    }
-                )
-            }
-
-            // 4. Unified Solid Vision Holographic Playmat + CanvasGameBoard + DuelVfxOverlay
-            item {
-                val playmatShape = rememberChamferedDuelShape(10.dp)
                 Box(
                     modifier = Modifier
+                        .weight(1f)
                         .fillMaxWidth()
-                        .clip(playmatShape)
-                        .border(1.5.dp, accentColor.copy(alpha = 0.7f), playmatShape)
-                        .testTag("window_solid_vision_playmat")
+                        .verticalScroll(rememberScrollState())
                 ) {
-                    HolographicArenaFloorCanvas(
-                        atmosphere = DuelArenaAtmosphere.BATTLE_CITY_STADIUM,
-                        modifier = Modifier.matchParentSize()
-                    )
-
-                    CanvasGameBoard(
-                        uiProfile = uiProfile,
-                        hostName = initialClientName,
-                        opponentName = "Peer (${uiProfile.hudBadgeLabel})",
-                        hostLife = hostLife,
-                        opponentLife = opponentLife,
-                        hostUnits = hostUnits.toList(),
-                        opponentUnits = opponentUnits.toList(),
-                        handCards = handCards.toList(),
-                        turnNumber = turnNumber,
-                        activePhase = currentPhase.code,
-                        syncedBoardState = syncedBoardState,
-                        onDeployCardFromHand = { card, _ ->
-                            hostUnits.add(card)
-                            handCards.remove(card)
-                            bossCutIn = BossSummonCutInEvent(
-                                cardName = card.name,
-                                cardType = card.cardType,
-                                atkText = card.attack21,
-                                defText = card.defense21,
-                                origin = card.cardOrigin,
-                                linkedCanonCardId = card.linkedCanonCardId,
-                                accentColor = accentColor
-                            )
-                        },
-                        onAttackOpponentZone = { attacker, zone, _ ->
-                            val dmg = attacker.attack.coerceAtLeast(500).toLong()
-                            opponentLife = (opponentLife - dmg).coerceAtLeast(0L)
-                            attackImpact = AttackImpactVfxEvent(
-                                attackerName = attacker.name,
-                                targetLabel = zone,
-                                damageCallout = "-$dmg LP"
-                            )
-                            val roomId = activeMatchId?.trim().orEmpty()
-                            if (isSignedIn && gameStateManager != null && roomId.isNotBlank() && !roomId.startsWith("local_")) {
-                                coroutineScope.launch {
-                                    gameStateManager.syncLifePointsDelta(
-                                        matchId = roomId,
-                                        targetSeat = SyncClientSeat.CLIENT_2_PEER,
-                                        delta = -dmg,
-                                        actorSeat = SyncClientSeat.CLIENT_1_HOST,
-                                        actorLabel = "$initialClientName (Window)"
-                                    )
-                                }
+                    MultiSpaceClientViewport(
+                        session = mountedSession,
+                        playState = currentPlayState,
+                        ephemeralDiskBytes = ephemeralDiskBytes,
+                        onSwitchRenderSpace = { mode ->
+                            ephemeralSessionManager.switchActiveRenderSpace(mode)?.let {
+                                activeSession = it
                             }
                         },
-                        onDrawCardRequest = {
-                            val drawn = BuiltInTcgCatalog.cardsForVariant(activeBaseVariantId).random()
-                            if (handCards.size < 8) handCards.add(drawn)
+                        onExitAndPurge = onCloseAndPurgeWindow,
+                        onSelectAttacker = { slotId ->
+                            playState = ClientSessionPlayReducer.selectAttacker(currentPlayState, slotId)
                         },
-                        modifier = Modifier.fillMaxWidth()
-                    )
-
-                    DuelVfxOverlay(
-                        effectStack = emptyList(),
-                        bossCutIn = bossCutIn,
-                        phaseBanner = phaseBanner,
-                        attackImpact = attackImpact,
-                        onDismissBossCutIn = { bossCutIn = null },
-                        onDismissPhaseBanner = { phaseBanner = null },
-                        onDismissAttackImpact = { attackImpact = null },
-                        modifier = Modifier.matchParentSize()
-                    )
-                }
-            }
-
-            // 5. Compact Duel Disk Action Controls
-            item {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Button(
-                        onClick = {
-                            val drawn = BuiltInTcgCatalog.cardsForVariant(activeBaseVariantId).random()
-                            if (handCards.size < 8) handCards.add(drawn)
-                        },
-                        colors = ButtonDefaults.buttonColors(containerColor = accentColor),
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("window_draw_card_button")
-                    ) {
-                        Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("Draw", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
-                    }
-                    Button(
-                        onClick = {
-                            val lead = hostUnits.firstOrNull()
-                            val dmg = (lead?.attack ?: if (BuiltInTcgCatalog.isEdoProVariant(activeBaseVariantId)) 1500 else 3).toLong()
-                            opponentLife = (opponentLife - dmg).coerceAtLeast(0L)
-                            turnNumber += 1L
-                            currentPhase = TurnPhase.COMBAT
-                            attackImpact = AttackImpactVfxEvent(
-                                attackerName = lead?.name ?: initialClientName,
-                                targetLabel = "Direct Attack",
-                                damageCallout = "-$dmg LP"
+                        onResolveAttack = { attackerSlot, targetSlot ->
+                            playState = OnDemandClientRuntimeReducer.resolveCombatWithRules(
+                                state = currentPlayState,
+                                attackerSlotId = attackerSlot,
+                                targetOpponentSlotId = targetSlot
                             )
                         },
-                        colors = ButtonDefaults.buttonColors(containerColor = CrimsonAlert),
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("window_battle_attack_button")
-                    ) {
-                        Icon(Icons.Default.Bolt, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("Battle", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
-                    }
-                    OutlinedButton(
-                        onClick = {
-                            hostLife = baseSpec.startingLife
-                            opponentLife = baseSpec.startingLife
-                            turnNumber = 1L
-                            currentPhase = TurnPhase.MAIN
+                        onTogglePosture = { slotId ->
+                            playState = ClientSessionPlayReducer.toggleEntityPosture(currentPlayState, slotId)
                         },
-                        modifier = Modifier.testTag("window_reset_duel_button")
-                    ) {
-                        Icon(Icons.Default.Refresh, contentDescription = "Reset Duel", modifier = Modifier.size(16.dp))
-                    }
-                }
-            }
-
-            // 6. Compact Hand Dock (clean dark frame placeholder when artResId is null/absent)
-            item {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(
-                        text = "HAND (${handCards.size}) • Tap a card to Solid Vision Summon",
-                        style = MaterialTheme.typography.labelSmall,
-                        fontFamily = FontFamily.Monospace,
-                        color = accentColor,
-                        fontWeight = FontWeight.Bold
-                    )
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        items(handCards, key = { "${it.id}_${it.name}" }) { card ->
-                            WindowHandCardTile(
-                                card = card,
-                                accentColor = accentColor,
-                                onSummon = {
-                                    hostUnits.add(card)
-                                    handCards.remove(card)
-                                    bossCutIn = BossSummonCutInEvent(
-                                        cardName = card.name,
-                                        cardType = card.cardType,
-                                        atkText = card.attack21,
-                                        defText = card.defense21,
-                                        origin = card.cardOrigin,
-                                        linkedCanonCardId = card.linkedCanonCardId,
-                                        accentColor = accentColor
+                        onAdjustElevation3D = { slotId, deltaY ->
+                            playState = ClientSessionPlayReducer.adjustEntityElevation3D(currentPlayState, slotId, deltaY)
+                        },
+                        onTriggerTwistAction = {
+                            playState = OnDemandClientRuntimeReducer.executeSignatureTwistAction(currentPlayState)
+                        },
+                        onGridCellTap = { row, col ->
+                            playState = when (currentPlayState.activeManifest?.boardMode) {
+                                ClientBoardMode.TRIPLE_TRIAD_3X3 -> {
+                                    if (currentPlayState.playerHand.isEmpty()) currentPlayState
+                                    else {
+                                        val handIdx = (currentPlayState.selectedHandIndexForTwist ?: 0)
+                                            .coerceIn(0, currentPlayState.playerHand.lastIndex)
+                                        OnDemandClientRuntimeReducer.placeOnTripleTriadGrid(
+                                            state = currentPlayState,
+                                            handIndex = handIdx,
+                                            row = row,
+                                            col = col
+                                        )
+                                    }
+                                }
+                                ClientBoardMode.TACTICAL_TERRAIN_5X5 -> {
+                                    OnDemandClientRuntimeReducer.actOnTacticalTerrainGrid(
+                                        state = currentPlayState,
+                                        handIndexOrNull = currentPlayState.selectedHandIndexForTwist,
+                                        row = row,
+                                        col = col
                                     )
                                 }
+                                else -> currentPlayState
+                            }
+                        },
+                        onSelectLane = { lane ->
+                            if (currentPlayState.playerHand.isNotEmpty()) {
+                                val handIdx = (currentPlayState.selectedHandIndexForTwist ?: 0)
+                                    .coerceIn(0, currentPlayState.playerHand.lastIndex)
+                                playState = OnDemandClientRuntimeReducer.playCardToLocationOrLane(
+                                    state = currentPlayState,
+                                    handIndex = handIdx,
+                                    laneIndex = lane
+                                )
+                            }
+                        },
+                        onGwentAction = { rowKind, pass ->
+                            val handIdx = if (pass || currentPlayState.playerHand.isEmpty()) {
+                                null
+                            } else {
+                                (currentPlayState.selectedHandIndexForTwist ?: 0)
+                                    .coerceIn(0, currentPlayState.playerHand.lastIndex)
+                            }
+                            playState = OnDemandClientRuntimeReducer.playGwentCardOrPass(
+                                state = currentPlayState,
+                                handIndex = handIdx,
+                                rowKind = rowKind ?: 0,
+                                passRound = pass
+                            )
+                        },
+                        onRoguelikeEndTurn = {
+                            playState = OnDemandClientRuntimeReducer.playRoguelikeCardOrEndTurn(
+                                state = currentPlayState,
+                                handIndex = null,
+                                endTurn = true
                             )
                         }
+                    )
+                }
+
+                ClientSessionHandDock(
+                    playState = currentPlayState,
+                    supportsElevation = supportsElevation,
+                    onPlayCard = { idx, toBackRow, elevY ->
+                        playState = OnDemandClientRuntimeReducer.playHandCardWithRules(
+                            state = currentPlayState,
+                            handIndex = idx,
+                            toBackRow = toBackRow,
+                            elevationY = elevY
+                        )
+                    },
+                    onDrawCard = {
+                        playState = ClientSessionPlayReducer.drawCard(currentPlayState)
+                    },
+                    onEndTurn = {
+                        playState = OnDemandClientRuntimeReducer.endTurnWithRules(currentPlayState)
                     }
-                }
-            }
-
-            // 7. Compact Footer Telemetry
-            item {
-                Text(
-                    text = "$initialClientType • $initialEndpoint • ${if (isSignedIn) "Cloud Sync Ready" else "Local Offline Window"}",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    fontFamily = FontFamily.Monospace,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(top = 4.dp, bottom = 12.dp)
                 )
             }
         }
-    }
-}
-
-@Composable
-private fun WindowHandCardTile(
-    card: CardTemplate,
-    accentColor: Color,
-    onSummon: () -> Unit
-) {
-    val resolvedArtResId = card.artResId?.takeIf {
-        it != 0 && it != R.drawable.ic_launcher_foreground
-    }
-    Column(
-        modifier = Modifier
-            .width(128.dp)
-            .duelDiskPlate(accentColor = accentColor, cutSize = 7.dp, halftoneAccents = false)
-            .clickable(onClick = onSummon)
-            .padding(6.dp)
-            .testTag("window_hand_card_${card.id}"),
-        verticalArrangement = Arrangement.spacedBy(4.dp)
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(64.dp)
-                .clip(RoundedCornerShape(6.dp))
-                .background(
-                    Brush.verticalGradient(
-                        listOf(Color(0xFF101829), Color(0xFF070C17))
-                    )
-                )
-                .border(1.dp, accentColor.copy(alpha = 0.35f), RoundedCornerShape(6.dp)),
-            contentAlignment = Alignment.Center
-        ) {
-            if (resolvedArtResId != null) {
-                Image(
-                    painter = painterResource(id = resolvedArtResId),
-                    contentDescription = card.name,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize()
-                )
-            } else {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(
-                        text = card.pipCost.ifBlank { "CUSTOM" },
-                        style = MaterialTheme.typography.labelSmall,
-                        fontFamily = FontFamily.Monospace,
-                        fontWeight = FontWeight.Bold,
-                        color = RadiantGold
-                    )
-                    Text(
-                        text = card.cardType,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = Color(0xFF94A3B8),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-            }
-        }
-        Text(
-            text = card.name,
-            style = MaterialTheme.typography.labelSmall,
-            fontWeight = FontWeight.Bold,
-            color = Color.White,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
-        Text(
-            text = "ATK ${card.attack} / DEF ${card.defense}",
-            style = MaterialTheme.typography.labelSmall,
-            fontFamily = FontFamily.Monospace,
-            color = EmeraldReady,
-            maxLines = 1
-        )
     }
 }

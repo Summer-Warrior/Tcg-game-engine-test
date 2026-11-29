@@ -3,6 +3,9 @@
     <string name="hero_subtitle">Multi-TCG Engine &amp; MPV Card Maker Bridge</string>
     <string name="sign_in_google">Sign in with Google</string>
     <string name="sign_out">Sign out</string>
+    <string name="nav_launcher">Launcher</string>
+    <string name="nav_deck_packs">Deck / Packs</string>
+    <string name="nav_bridge_sync">Bridge / Sync</string>
     <string name="nav_hub">Hub</string>
     <string name="nav_vault">Vault</string>
     <string name="nav_tabletop">Tabletop</string>

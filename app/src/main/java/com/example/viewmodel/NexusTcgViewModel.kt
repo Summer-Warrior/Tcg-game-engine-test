@@ -32,12 +32,27 @@ import com.example.data.SerializedGameBoardState
 import com.example.data.SerializedZonePlacement
 import com.example.data.SyncClientSeat
 import android.content.Context
+import android.net.Uri
+import android.provider.OpenableColumns
+import com.example.data.FederatedCardPack
+import com.example.data.LocalFilesHandshakeManager
+import com.example.data.LocalHandshakeStatus
 import com.example.data.TcgVariant
 import com.example.data.TurnPhase
 import com.example.data.telemetry.CardInteractionType
 import com.example.data.telemetry.CardUsageTelemetryTracker
 import com.example.data.telemetry.CustomCardUsageReportSnapshot
+import com.example.engine.CatalogBlueprint
+import com.example.engine.ClientBoardMode
+import com.example.engine.ClientRenderSpaceMode
+import com.example.engine.ClientSessionPlayReducer
+import com.example.engine.ClientSessionPlayState
+import com.example.engine.ComboClientSpec
+import com.example.engine.EphemeralClientSession
+import com.example.engine.EphemeralClientSessionManager
+import com.example.engine.OnDemandClientRuntimeReducer
 import com.google.firebase.firestore.FirebaseFirestoreException
+import java.io.File
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -254,8 +269,465 @@ class NexusTcgViewModel(
     val telemetryTracker = CardUsageTelemetryTracker()
     val telemetrySnapshot: StateFlow<CustomCardUsageReportSnapshot> = telemetryTracker.snapshot
 
+    // Ephemeral On-Demand Client Launcher & Multi-Space Viewport State
+    private var ephemeralSessionManager: EphemeralClientSessionManager? = null
+
+    private val _activeEphemeralSession = MutableStateFlow<EphemeralClientSession?>(null)
+    val activeEphemeralSession: StateFlow<EphemeralClientSession?> = _activeEphemeralSession.asStateFlow()
+
+    private val _clientPlayState = MutableStateFlow<ClientSessionPlayState?>(null)
+    val clientPlayState: StateFlow<ClientSessionPlayState?> = _clientPlayState.asStateFlow()
+
+    private val _ephemeralDiskBytes = MutableStateFlow(0L)
+    val ephemeralDiskBytes: StateFlow<Long> = _ephemeralDiskBytes.asStateFlow()
+
+    private val _attachedExternalScripts = MutableStateFlow<Map<String, ByteArray>>(emptyMap())
+    val attachedExternalScripts: StateFlow<Map<String, ByteArray>> = _attachedExternalScripts.asStateFlow()
+
+    private val _localHandshakeStatus = MutableStateFlow(
+        LocalHandshakeStatus(
+            isVerified = false,
+            studioAppInstalled = false,
+            contractPresent = false,
+            importedPackCount = 0,
+            trackedCardStatCount = 0,
+            summary = "Tap Verify Local Handshake Files to inspect filesDir/local_handshake/ (0 HTTP calls).",
+            verifiedAtEpochMs = 0L
+        )
+    )
+    val localHandshakeStatus: StateFlow<LocalHandshakeStatus> = _localHandshakeStatus.asStateFlow()
+
     fun attachTelemetryContext(context: Context) {
         telemetryTracker.attachLocalPersistence(context)
+    }
+
+    fun attachEphemeralCacheRoot(cacheDir: File) {
+        val manager = ephemeralSessionManager ?: EphemeralClientSessionManager(cacheDir).also {
+            ephemeralSessionManager = it
+            val swept = it.sweepOrphanedSessionsOnStartup()
+            if (swept > 0) {
+                Log.i(TAG, "Swept $swept orphaned ephemeral client session(s) on startup.")
+            }
+        }
+        _ephemeralDiskBytes.value = manager.getCurrentEphemeralDiskBytes()
+    }
+
+    fun attachLocalClientScriptsFromUri(
+        context: Context,
+        uri: Uri,
+        displayName: String? = null
+    ) {
+        try {
+            val resolvedName = displayName?.takeIf { it.isNotBlank() }
+                ?: queryUriDisplayName(context, uri)
+                ?: uri.lastPathSegment?.substringAfterLast('/')
+                ?: "local_script_${System.currentTimeMillis()}.json"
+            val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+            if (bytes == null || bytes.isEmpty()) {
+                Log.w(TAG, "Selected SAF script URI returned empty stream: $uri")
+                _statusBanner.value = "Selected script file '$resolvedName' was empty."
+                return
+            }
+            _attachedExternalScripts.value = _attachedExternalScripts.value + (resolvedName to bytes)
+            _statusBanner.value = "Staged local script '$resolvedName' (${bytes.size} B) for next ephemeral client launch."
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to read local client script via SAF URI: $uri", e)
+            _statusBanner.value = "Could not load selected script: ${e.localizedMessage ?: "I/O error"}"
+        }
+    }
+
+    fun clearAttachedLocalScripts() {
+        _attachedExternalScripts.value = emptyMap()
+        _statusBanner.value = "Cleared staged local client scripts."
+    }
+
+    fun launchEphemeralClient(
+        blueprint: CatalogBlueprint?,
+        activePack: FederatedCardPack? = null,
+        externalScripts: Map<String, ByteArray> = emptyMap(),
+        fallbackClientId: String = "ULTIMATE_TCG_WIP",
+        fallbackClientName: String = "Unique TCG Client",
+        fallbackCategory: String = "FLAGSHIP_CUSTOM"
+    ) {
+        val manager = ephemeralSessionManager
+        if (manager == null) {
+            Log.w(TAG, "launchEphemeralClient called before attachEphemeralCacheRoot(cacheDir)")
+            _statusBanner.value = "Ephemeral cache root not initialized yet."
+            return
+        }
+        val clientId = blueprint?.id?.ifBlank { fallbackClientId } ?: fallbackClientId
+        val clientName = blueprint?.name?.ifBlank { fallbackClientName } ?: fallbackClientName
+        val clientCategory = blueprint?.category?.ifBlank { fallbackCategory } ?: fallbackCategory
+        val scriptsToMount = externalScripts.ifEmpty { _attachedExternalScripts.value }
+
+        val session = manager.mountClientSession(
+            clientId = clientId,
+            clientName = clientName,
+            clientCategory = clientCategory,
+            blueprint = blueprint,
+            activePack = activePack,
+            externalScriptFiles = scriptsToMount
+        )
+        val basePlayState = ClientSessionPlayReducer.createInitialPlayState(
+            session = session,
+            blueprint = blueprint,
+            activePack = activePack
+        )
+        val initialPlayState = OnDemandClientRuntimeReducer.initializeForManifest(
+            baseState = basePlayState,
+            manifest = session.ruleManifest
+        )
+        _activeEphemeralSession.value = session
+        _clientPlayState.value = initialPlayState
+        _ephemeralDiskBytes.value = manager.getCurrentEphemeralDiskBytes()
+        if (clientId in BuiltInTcgCatalog.baseVariants.map { it.baseVariantId }) {
+            selectBaseVariant(clientId)
+        }
+        _statusBanner.value = null
+    }
+
+    fun launchComboClient(
+        spec: ComboClientSpec,
+        activePack: FederatedCardPack? = null
+    ) {
+        val manager = ephemeralSessionManager
+        if (manager == null) {
+            Log.w(TAG, "launchComboClient called before attachEphemeralCacheRoot(cacheDir)")
+            _statusBanner.value = "Ephemeral cache root not initialized yet."
+            return
+        }
+        val session = manager.mountComboClientSession(spec = spec, activePack = activePack)
+        val basePlayState = ClientSessionPlayReducer.createInitialPlayState(
+            session = session,
+            blueprint = null,
+            activePack = activePack
+        )
+        val initialPlayState = OnDemandClientRuntimeReducer.initializeForManifest(
+            baseState = basePlayState,
+            manifest = session.ruleManifest
+        )
+        _activeEphemeralSession.value = session
+        _clientPlayState.value = initialPlayState
+        _ephemeralDiskBytes.value = manager.getCurrentEphemeralDiskBytes()
+        _statusBanner.value = null
+    }
+
+    fun mountAndLaunchExternalClientPackageUri(
+        context: Context,
+        uri: Uri,
+        displayName: String? = null
+    ) {
+        val manager = ephemeralSessionManager
+        if (manager == null) {
+            Log.w(TAG, "mountAndLaunchExternalClientPackageUri called before attachEphemeralCacheRoot(cacheDir)")
+            _statusBanner.value = "Ephemeral cache root not initialized yet."
+            return
+        }
+        try {
+            val resolvedName = displayName?.takeIf { it.isNotBlank() }
+                ?: queryUriDisplayName(context, uri)
+                ?: uri.lastPathSegment?.substringAfterLast('/')
+                ?: "external_client_pack.mpvtcg"
+            val zipBytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+            if (zipBytes == null || zipBytes.isEmpty()) {
+                Log.w(TAG, "Selected external client package URI returned empty stream: $uri")
+                _statusBanner.value = "Selected package '$resolvedName' was empty."
+                return
+            }
+            val (session, extracted) = manager.mountExternalClientPackage(
+                packageName = resolvedName,
+                zipBytes = zipBytes
+            )
+            val basePlayState = ClientSessionPlayReducer.createInitialPlayState(
+                session = session,
+                blueprint = null,
+                activePack = null
+            )
+            val initialPlayState = OnDemandClientRuntimeReducer.initializeForManifest(
+                baseState = basePlayState,
+                manifest = session.ruleManifest
+            ).copy(
+                statusBanner = buildString {
+                    append("Mounted '${extracted.packageName}': ")
+                    append("${extracted.scriptFiles.size} script(s), ${extracted.loadedObjMeshes.size} 3D OBJ mesh(es)")
+                    if (extracted.rejectedUnsafeEntryCount > 0) {
+                        append(" (blocked ${extracted.rejectedUnsafeEntryCount} unsafe entry)")
+                    }
+                    append(".")
+                }
+            )
+            _activeEphemeralSession.value = session
+            _clientPlayState.value = initialPlayState
+            _ephemeralDiskBytes.value = manager.getCurrentEphemeralDiskBytes()
+            _statusBanner.value = null
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed mounting external client package from SAF URI: $uri", e)
+            _statusBanner.value = "Failed mounting external package: ${e.localizedMessage ?: "I/O error"}"
+        }
+    }
+
+    fun verifyLocalHandshake(context: Context) {
+        val trackedCount = telemetrySnapshot.value.cards.size
+        val status = LocalFilesHandshakeManager.verifyLocalHandshakeFiles(
+            context = context,
+            trackedCardStatsCount = trackedCount
+        )
+        _localHandshakeStatus.value = status
+    }
+
+    fun importLocalHandshakeUri(
+        context: Context,
+        uri: Uri,
+        displayName: String? = null
+    ) {
+        try {
+            val resolvedName = displayName?.takeIf { it.isNotBlank() }
+                ?: queryUriDisplayName(context, uri)
+                ?: uri.lastPathSegment?.substringAfterLast('/')
+                ?: "imported_local_pack.json"
+            val rawJson = context.contentResolver.openInputStream(uri)?.use {
+                it.bufferedReader(Charsets.UTF_8).readText()
+            }
+            if (rawJson.isNullOrBlank()) {
+                Log.w(TAG, "Selected local JSON file was empty: $uri")
+                _statusBanner.value = "Selected local file '$resolvedName' was empty."
+                return
+            }
+            val (ok, msg) = LocalFilesHandshakeManager.importLocalJsonFile(
+                context = context,
+                fileName = resolvedName,
+                rawJson = rawJson
+            )
+            _statusBanner.value = msg
+            if (ok) {
+                verifyLocalHandshake(context)
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Error importing local JSON via SAF URI: $uri", e)
+            _statusBanner.value = "Could not import local JSON: ${e.localizedMessage ?: "I/O error"}"
+        }
+    }
+
+    fun exportTelemetryReportToUri(context: Context, uri: Uri) {
+        val json = LocalFilesHandshakeManager.buildCanonicalTelemetryExportJson(telemetrySnapshot.value)
+        LocalFilesHandshakeManager.persistLocalSnapshot(
+            context = context,
+            fileName = LocalFilesHandshakeManager.USAGE_REPORT_FILE_NAME,
+            content = json
+        )
+        val exported = LocalFilesHandshakeManager.exportTextToUri(context, uri, json)
+        verifyLocalHandshake(context)
+        _statusBanner.value = if (exported) {
+            "Exported canonical Card Usage Report JSON (cardStats + interactions) via SAF."
+        } else {
+            "Saved local copy, but could not write Card Usage Report to selected SAF location."
+        }
+    }
+
+    fun exportHandshakeContractToUri(
+        context: Context,
+        uri: Uri,
+        supportedFormatsCount: Int = 160
+    ) {
+        val json = LocalFilesHandshakeManager.buildLocalHandshakeContractJson(
+            clientVersion = "4.0.0",
+            supportedFormatsCount = supportedFormatsCount
+        )
+        LocalFilesHandshakeManager.persistLocalSnapshot(
+            context = context,
+            fileName = LocalFilesHandshakeManager.CONTRACT_FILE_NAME,
+            content = json
+        )
+        val exported = LocalFilesHandshakeManager.exportTextToUri(context, uri, json)
+        verifyLocalHandshake(context)
+        _statusBanner.value = if (exported) {
+            "Exported Local Handshake Contract JSON (native cross-platform, 0 web fallback) via SAF."
+        } else {
+            "Saved local contract copy, but could not write to selected SAF location."
+        }
+    }
+
+    fun switchClientRenderSpace(mode: ClientRenderSpaceMode) {
+        val manager = ephemeralSessionManager ?: return
+        val updated = manager.switchActiveRenderSpace(mode) ?: return
+        _activeEphemeralSession.value = updated
+    }
+
+    fun closeActiveClientAndPurge() {
+        val closedName = _activeEphemeralSession.value?.clientName
+        val manager = ephemeralSessionManager
+        val purged = manager?.closeAndPurgeActiveSession() ?: true
+        _activeEphemeralSession.value = null
+        _clientPlayState.value = null
+        val remaining = manager?.getCurrentEphemeralDiskBytes() ?: 0L
+        _ephemeralDiskBytes.value = remaining
+        if (!purged || remaining > 0L) {
+            Log.w(TAG, "Ephemeral purge reported remaining=$remaining bytes; invoking full sweep.")
+            manager?.sweepOrphanedSessionsOnStartup()
+            _ephemeralDiskBytes.value = manager?.getCurrentEphemeralDiskBytes() ?: 0L
+        }
+        if (closedName != null) {
+            _statusBanner.value = "Closed '$closedName' and purged ephemeral cache to 0 KB."
+        }
+    }
+
+    fun clientPlayHandCard(
+        handIndex: Int,
+        toBackRow: Boolean = false,
+        defensePosture: Boolean = false,
+        elevationY: Float = 0f
+    ) {
+        val current = _clientPlayState.value ?: return
+        val card = current.playerHand.getOrNull(handIndex)
+        val next = OnDemandClientRuntimeReducer.playHandCardWithRules(
+            state = current,
+            handIndex = handIndex,
+            toBackRow = toBackRow,
+            defensePosture = defensePosture,
+            elevationY = elevationY
+        )
+        _clientPlayState.value = next
+        if (card != null && next.playerHand.size < current.playerHand.size) {
+            telemetryTracker.recordCardPlayed(card, current.turnNumber.toLong(), current.clientId)
+        }
+    }
+
+    fun clientSelectAttacker(slotId: String) {
+        val current = _clientPlayState.value ?: return
+        _clientPlayState.value = ClientSessionPlayReducer.selectAttacker(current, slotId)
+    }
+
+    fun clientResolveAttack(attackerSlotId: String, targetOpponentSlotId: String?) {
+        val current = _clientPlayState.value ?: return
+        _clientPlayState.value = OnDemandClientRuntimeReducer.resolveCombatWithRules(
+            state = current,
+            attackerSlotId = attackerSlotId,
+            targetOpponentSlotId = targetOpponentSlotId
+        )
+    }
+
+    fun clientTogglePosture(slotId: String) {
+        val current = _clientPlayState.value ?: return
+        _clientPlayState.value = ClientSessionPlayReducer.toggleEntityPosture(current, slotId)
+    }
+
+    fun clientAdjustElevation3D(slotId: String, deltaY: Float) {
+        val current = _clientPlayState.value ?: return
+        _clientPlayState.value = ClientSessionPlayReducer.adjustEntityElevation3D(current, slotId, deltaY)
+    }
+
+    fun clientDrawCard() {
+        val current = _clientPlayState.value ?: return
+        val next = ClientSessionPlayReducer.drawCard(current)
+        _clientPlayState.value = next
+        if (next.playerHand.size > current.playerHand.size) {
+            next.playerHand.lastOrNull()?.let { drawn ->
+                telemetryTracker.recordCardDrawn(drawn, current.clientId)
+            }
+        }
+    }
+
+    fun clientEndTurn() {
+        val current = _clientPlayState.value ?: return
+        _clientPlayState.value = OnDemandClientRuntimeReducer.endTurnWithRules(current)
+    }
+
+    fun clientTriggerTwistAction(targetSlotId: String? = null) {
+        val current = _clientPlayState.value ?: return
+        _clientPlayState.value = OnDemandClientRuntimeReducer.executeSignatureTwistAction(
+            state = current,
+            targetSlotId = targetSlotId
+        )
+    }
+
+    fun clientPlaceOnGrid(row: Int, col: Int) {
+        val current = _clientPlayState.value ?: return
+        val mode = current.activeManifest?.boardMode ?: return
+        val next = when (mode) {
+            ClientBoardMode.TRIPLE_TRIAD_3X3 -> {
+                if (current.playerHand.isEmpty()) return
+                val handIdx = (current.selectedHandIndexForTwist ?: 0).coerceIn(0, current.playerHand.lastIndex)
+                OnDemandClientRuntimeReducer.placeOnTripleTriadGrid(
+                    state = current,
+                    handIndex = handIdx,
+                    row = row,
+                    col = col
+                )
+            }
+            ClientBoardMode.TACTICAL_TERRAIN_5X5 -> {
+                OnDemandClientRuntimeReducer.actOnTacticalTerrainGrid(
+                    state = current,
+                    handIndexOrNull = current.selectedHandIndexForTwist,
+                    row = row,
+                    col = col
+                )
+            }
+            else -> current
+        }
+        _clientPlayState.value = next
+    }
+
+    fun clientPlayToLane(laneIndex: Int, sacrificeSlotLane: Int? = null) {
+        val current = _clientPlayState.value ?: return
+        if (current.playerHand.isEmpty()) return
+        val handIdx = (current.selectedHandIndexForTwist ?: 0).coerceIn(0, current.playerHand.lastIndex)
+        val card = current.playerHand.getOrNull(handIdx)
+        val next = OnDemandClientRuntimeReducer.playCardToLocationOrLane(
+            state = current,
+            handIndex = handIdx,
+            laneIndex = laneIndex,
+            sacrificeSlotLane = sacrificeSlotLane
+        )
+        _clientPlayState.value = next
+        if (card != null && next.playerHand.size < current.playerHand.size) {
+            telemetryTracker.recordCardPlayed(card, current.turnNumber.toLong(), current.clientId)
+        }
+    }
+
+    fun clientGwentAction(rowKind: Int? = null, passRound: Boolean = false) {
+        val current = _clientPlayState.value ?: return
+        val handIdx = if (passRound || current.playerHand.isEmpty()) {
+            null
+        } else {
+            (current.selectedHandIndexForTwist ?: 0).coerceIn(0, current.playerHand.lastIndex)
+        }
+        val card = handIdx?.let { current.playerHand.getOrNull(it) }
+        val next = OnDemandClientRuntimeReducer.playGwentCardOrPass(
+            state = current,
+            handIndex = handIdx,
+            rowKind = rowKind ?: 0,
+            passRound = passRound
+        )
+        _clientPlayState.value = next
+        if (card != null && next.playerHand.size < current.playerHand.size) {
+            telemetryTracker.recordCardPlayed(card, current.turnNumber.toLong(), current.clientId)
+        }
+    }
+
+    fun clientRoguelikeAction(handIndex: Int? = null, endTurn: Boolean = false) {
+        val current = _clientPlayState.value ?: return
+        val card = handIndex?.let { current.playerHand.getOrNull(it) }
+        val next = OnDemandClientRuntimeReducer.playRoguelikeCardOrEndTurn(
+            state = current,
+            handIndex = handIndex,
+            endTurn = endTurn
+        )
+        _clientPlayState.value = next
+        if (card != null && next.playerHand.size < current.playerHand.size) {
+            telemetryTracker.recordCardPlayed(card, current.turnNumber.toLong(), current.clientId)
+        }
+    }
+
+    private fun queryUriDisplayName(context: Context, uri: Uri): String? {
+        return try {
+            context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+                val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                if (idx >= 0 && cursor.moveToFirst()) cursor.getString(idx) else null
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Unable to query SAF DISPLAY_NAME for $uri", e)
+            null
+        }
     }
 
     fun addImportedCardToHandAndTrack(card: CardTemplate, match: MatchSession? = null) {
@@ -3815,6 +4287,11 @@ class NexusTcgViewModel(
 
     fun dismissBanner() {
         _statusBanner.value = null
+    }
+
+    override fun onCleared() {
+        super.onCleared()
+        closeActiveClientAndPurge()
     }
 
     companion object {

@@ -103,6 +103,7 @@ fun attemptAutoSignIn(
     val clientId = try {
         context.getString(R.string.default_web_client_id)
     } catch (e: Exception) {
+        Log.w("Auth", "default_web_client_id unavailable for auto sign-in: ${e.message}")
         onUnauthenticated()
         return
     }
@@ -128,6 +129,7 @@ fun attemptAutoSignIn(
                 onUnauthenticated()
             }
         } catch (e: Exception) {
+            Log.w("Auth", "Auto sign-in skipped or unavailable: ${e.message}")
             onUnauthenticated()
         }
     }
@@ -391,12 +393,12 @@ fun AuthScreen(
                     ) {
                         Icon(
                             imageVector = Icons.Default.CloudOff,
-                            contentDescription = "Continue Offline",
+                            contentDescription = "Enter Launcher Offline",
                             modifier = Modifier.size(18.dp)
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
-                            text = "Continue Offline (Local Mode)",
+                            text = "Enter Launcher (Offline)",
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.SemiBold
                         )
@@ -405,7 +407,7 @@ fun AuthScreen(
                     Spacer(modifier = Modifier.height(8.dp))
 
                     Text(
-                        text = "Use Tabletop, 20-Color Atlas, Card Vault & Usage Telemetry locally without signing in. Sign in with Google anytime for Firebase Cloud Sync.",
+                        text = "Launch the Unique 3D/2.5D/2D TCG Client or 160+ ephemeral game clients locally without signing in. Sign in with Google anytime for Cloud Sync.",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         textAlign = TextAlign.Center

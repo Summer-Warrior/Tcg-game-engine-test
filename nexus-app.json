@@ -8,10 +8,12 @@
   "githubLatestReleaseApi": "https://api.github.com/repos/Summer-Warrior/Tcg-game-engine-test/releases/latest",
   "githubReleaseTag": "latest",
   "installablePlatforms": [
-    "android"
+    "android",
+    "windows",
+    "linux",
+    "macos"
   ],
-  "browserOnlyFallback": true,
-  "webUrl": "https://summer-warrior.github.io/Tcg-game-engine-test/",
+  "browserOnlyFallback": false,
   "linkedMasterHub": "Summer-Warrior/Project-MPV-RP-Master-Hub",
   "masterHubWebUrl": "https://summer-warrior.github.io/Project-MPV-RP-Master-Hub/",
   "masterHubDeepLinkScheme": "nexus-master-hub://open",

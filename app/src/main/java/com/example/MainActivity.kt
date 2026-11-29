@@ -2,15 +2,17 @@ package com.example
 
 import android.app.Application
 import android.os.Bundle
+import android.util.Log
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -26,22 +28,20 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Logout
-import androidx.compose.material.icons.filled.AutoStories
-import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.DashboardCustomize
 import androidx.compose.material.icons.filled.DesktopWindows
-import androidx.compose.material.icons.filled.Forum
-import androidx.compose.material.icons.filled.SportsEsports
+import androidx.compose.material.icons.filled.Hub
+import androidx.compose.material.icons.filled.RocketLaunch
 import androidx.compose.material.icons.filled.Style
-import androidx.compose.material.icons.outlined.AutoStories
-import androidx.compose.material.icons.outlined.DashboardCustomize
-import androidx.compose.material.icons.outlined.Forum
-import androidx.compose.material.icons.outlined.SportsEsports
+import androidx.compose.material.icons.outlined.Hub
+import androidx.compose.material.icons.outlined.RocketLaunch
 import androidx.compose.material.icons.outlined.Style
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -70,6 +70,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -99,15 +100,17 @@ import com.example.data.NexusTcgRepository
 import com.example.data.RegistryAssetLoader
 import com.example.data.StartupAlignmentChecker
 import com.example.engine.CatalogBlueprint
+import com.example.engine.ClientRenderSpaceMode
+import com.example.engine.EphemeralClientSessionManager
+import com.example.ui.components.ClientSessionHandDock
 import com.example.ui.components.ConfirmOpenClientWindowDialog
-import com.example.ui.components.FloatingRulesetProtocolInspectorHost
+import com.example.ui.components.DuelDiskLpCounterBar
+import com.example.ui.components.MultiSpaceClientViewport
 import com.example.ui.components.PendingClientLaunchSelection
-import com.example.ui.components.StartupAlignmentDialog
 import com.example.ui.screens.CardVaultAtlasScreen
+import com.example.ui.screens.ClientLauncherScreen
 import com.example.ui.screens.DiscordSettingsHubScreen
-import com.example.ui.screens.LoreAvatarsMemorialScreen
-import com.example.ui.screens.MasterHubScreen
-import com.example.ui.screens.TabletopArenaScreen
+import com.example.ui.theme.ElectricCyan
 import com.example.ui.theme.EmeraldReady
 import com.example.ui.theme.MyApplicationTheme
 import com.example.ui.theme.RadiantGold
@@ -121,7 +124,7 @@ import com.google.firebase.firestore.FirebaseFirestore
 import kotlinx.coroutines.launch
 
 data class DeepLinkNavigationTarget(
-    val section: NexusSection = NexusSection.HUB,
+    val section: NexusSection = NexusSection.LAUNCHER,
     val vaultSubTab: Int = 0,
     val discordSubTab: Int = 0
 )
@@ -139,6 +142,18 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onDestroy() {
+        try {
+            val swept = EphemeralClientSessionManager(cacheDir).sweepOrphanedSessionsOnStartup()
+            if (swept > 0) {
+                Log.i("MainActivity", "Auto-purged $swept ephemeral client session(s) on MainActivity.onDestroy.")
+            }
+        } catch (e: Exception) {
+            Log.w("MainActivity", "Error auto-purging ephemeral cache on destroy", e)
+        }
+        super.onDestroy()
+    }
+
     private fun parseDeepLinkTarget(uri: android.net.Uri?): DeepLinkNavigationTarget {
         if (uri == null || uri.scheme != "nexus-tcg-engine" || uri.host != "open") {
             return DeepLinkNavigationTarget()
@@ -150,23 +165,22 @@ class MainActivity : ComponentActivity() {
             return DeepLinkNavigationTarget(section = NexusSection.VAULT, vaultSubTab = 4)
         }
         return when (uri.getQueryParameter("section")?.trim()?.lowercase().orEmpty()) {
-            "vault", "decks", "atlas", "bridge", "handshake" -> DeepLinkNavigationTarget(NexusSection.VAULT, vaultSubTab = if (uri.getQueryParameter("section") == "handshake") 4 else 0)
-            "tabletop", "arena" -> DeepLinkNavigationTarget(NexusSection.TABLETOP)
-            "lore", "avatars", "memorial" -> DeepLinkNavigationTarget(NexusSection.LORE)
-            "discord", "discord_rp" -> DeepLinkNavigationTarget(NexusSection.DISCORD_SETTINGS, discordSubTab = 0)
-            "settings" -> DeepLinkNavigationTarget(NexusSection.DISCORD_SETTINGS, discordSubTab = 1)
-            else -> DeepLinkNavigationTarget(NexusSection.HUB)
+            "vault", "decks", "atlas", "handshake" -> DeepLinkNavigationTarget(
+                section = NexusSection.VAULT,
+                vaultSubTab = if (uri.getQueryParameter("section") == "handshake") 4 else 0
+            )
+            "bridge", "discord", "discord_rp" -> DeepLinkNavigationTarget(NexusSection.BRIDGE, discordSubTab = 0)
+            "settings" -> DeepLinkNavigationTarget(NexusSection.BRIDGE, discordSubTab = 1)
+            else -> DeepLinkNavigationTarget(NexusSection.LAUNCHER)
         }
     }
 }
 
 /**
- * Exact 5 Clean Navigation Sections:
- * 1. Master Hub
- * 2. Card Vault & 20-Color Atlas (includes MPV Bridge / Handshake Area)
- * 3. Tabletop (ONE consolidated playmat-first tabletop)
- * 4. Lore, Avatars & Memorial Forge
- * 5. Discord RP & Settings
+ * Lean 3-tab Base Launcher Navigation:
+ * 1. Launcher (Universal Ephemeral Client Directory + Pinned 3D/2.5D/2D Unique TCG Client)
+ * 2. Deck / Packs (Card Vault, 20-Color Atlas, Federated Packs & MPV Handshake)
+ * 3. Bridge / Sync (Discord RP, Webhooks & Settings)
  */
 enum class NexusSection(
     val routeId: String,
@@ -174,35 +188,23 @@ enum class NexusSection(
     val selectedIcon: ImageVector,
     val unselectedIcon: ImageVector
 ) {
-    HUB(
-        routeId = "hub",
-        labelResId = R.string.nav_hub,
-        selectedIcon = Icons.Filled.DashboardCustomize,
-        unselectedIcon = Icons.Outlined.DashboardCustomize
+    LAUNCHER(
+        routeId = "launcher",
+        labelResId = R.string.nav_launcher,
+        selectedIcon = Icons.Filled.RocketLaunch,
+        unselectedIcon = Icons.Outlined.RocketLaunch
     ),
     VAULT(
         routeId = "vault",
-        labelResId = R.string.nav_vault,
+        labelResId = R.string.nav_deck_packs,
         selectedIcon = Icons.Filled.Style,
         unselectedIcon = Icons.Outlined.Style
     ),
-    TABLETOP(
-        routeId = "tabletop",
-        labelResId = R.string.nav_tabletop,
-        selectedIcon = Icons.Filled.SportsEsports,
-        unselectedIcon = Icons.Outlined.SportsEsports
-    ),
-    LORE(
-        routeId = "lore",
-        labelResId = R.string.nav_lore,
-        selectedIcon = Icons.Filled.AutoStories,
-        unselectedIcon = Icons.Outlined.AutoStories
-    ),
-    DISCORD_SETTINGS(
-        routeId = "discord_settings",
-        labelResId = R.string.nav_discord_settings,
-        selectedIcon = Icons.Filled.Forum,
-        unselectedIcon = Icons.Outlined.Forum
+    BRIDGE(
+        routeId = "bridge",
+        labelResId = R.string.nav_bridge_sync,
+        selectedIcon = Icons.Filled.Hub,
+        unselectedIcon = Icons.Outlined.Hub
     )
 }
 
@@ -307,7 +309,6 @@ fun NexusTcgMainScreen(
     var discordSubTab by rememberSaveable { mutableIntStateOf(initialTarget.discordSubTab) }
     var localBannerMessage by remember { mutableStateOf<String?>(null) }
 
-    // Dynamic catalog state (bundled 160+ blueprints + user/AI synthesized combos)
     val synthesizedCombos = remember { mutableStateListOf<CatalogBlueprint>() }
     val allBlueprints = remember(registryBundle.tcgCatalog, synthesizedCombos.size) {
         synthesizedCombos + registryBundle.tcgCatalog
@@ -316,39 +317,77 @@ fun NexusTcgMainScreen(
         mutableStateOf(registryBundle.tcgCatalog.firstOrNull())
     }
 
-    // Dynamic federated card packs (bundled + pulled from MPV Card Maker)
     val pulledPacks = remember { mutableStateListOf<FederatedCardPack>() }
     val allCardPacks = remember(registryBundle.federatedCardPacks, pulledPacks.size) {
         pulledPacks + registryBundle.federatedCardPacks
     }
 
-    // Live IC Memorial feed entries bridged from Tabletop IC Chat -> Section 4 Memorial Forge
-    val icMemorialFeed = remember { mutableStateListOf<String>() }
-
-    // Automatic On-Open Alignment & Update Check + Pop-Up State
     var alignmentReport by remember { mutableStateOf<AlignmentCheckReport?>(null) }
-    var showAlignmentPopup by remember { mutableStateOf(false) }
+    var pendingClientLaunch by remember { mutableStateOf<PendingClientLaunchSelection?>(null) }
 
+    // Initialize local telemetry, local-files handshake status & sweep orphaned ephemeral sessions on startup
     LaunchedEffect(context) {
         viewModel.attachTelemetryContext(context)
+        viewModel.attachEphemeralCacheRoot(context.cacheDir)
+        viewModel.verifyLocalHandshake(context)
     }
 
-    LaunchedEffect(Unit) {
-        val report = StartupAlignmentChecker.runStartupCheck(context)
-        alignmentReport = report
-        if (report.shouldShowPopup) {
-            showAlignmentPopup = true
+    // Zero-permission Android SAF picker for attaching .lua / .txt / .json client scripts
+    val scriptPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenMultipleDocuments()
+    ) { uris ->
+        uris.forEach { uri ->
+            viewModel.attachLocalClientScriptsFromUri(context, uri)
         }
     }
 
-    if (currentSection != NexusSection.HUB) {
-        BackHandler {
-            currentSection = NexusSection.HUB
+    // Zero-permission SAF picker for mounting external .mpvtcg / .zip client packages (rules + scripts + 3D .obj)
+    val externalPackagePickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            localBannerMessage = null
+            viewModel.mountAndLaunchExternalClientPackageUri(context, uri)
         }
     }
+
+    // Zero-permission SAF picker for importing local handshake-contract.json / card-pack JSON
+    val localJsonImportLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            localBannerMessage = null
+            viewModel.importLocalHandshakeUri(context, uri)
+        }
+    }
+
+    // Zero-permission SAF CreateDocument launcher for exporting canonical Card Usage Report JSON
+    val exportTelemetrySafLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        if (uri != null) {
+            localBannerMessage = null
+            viewModel.exportTelemetryReportToUri(context, uri)
+        }
+    }
+
+    // Zero-permission SAF CreateDocument launcher for exporting Local Handshake Contract JSON
+    val exportContractSafLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        if (uri != null) {
+            localBannerMessage = null
+            viewModel.exportHandshakeContractToUri(context, uri, supportedFormatsCount = allBlueprints.size)
+        }
+    }
+
+    val activeEphemeralSession by viewModel.activeEphemeralSession.collectAsStateWithLifecycle()
+    val clientPlayState by viewModel.clientPlayState.collectAsStateWithLifecycle()
+    val ephemeralDiskBytes by viewModel.ephemeralDiskBytes.collectAsStateWithLifecycle()
+    val attachedExternalScripts by viewModel.attachedExternalScripts.collectAsStateWithLifecycle()
+    val localHandshakeStatus by viewModel.localHandshakeStatus.collectAsStateWithLifecycle()
 
     val selectedBaseVariantId by viewModel.selectedBaseVariantId.collectAsStateWithLifecycle()
-    val activeCustomVariant by viewModel.activeCustomVariant.collectAsStateWithLifecycle()
     val activeClientNode by viewModel.activeClientNode.collectAsStateWithLifecycle()
     val clientsState by viewModel.clientsState.collectAsStateWithLifecycle()
     val decksState by viewModel.decksState.collectAsStateWithLifecycle()
@@ -361,12 +400,6 @@ fun NexusTcgMainScreen(
     val discordBridgeConfig by viewModel.discordBridgeConfig.collectAsStateWithLifecycle()
     val discordBroadcastHistory by viewModel.discordBroadcastHistory.collectAsStateWithLifecycle()
     val activeMatchId by viewModel.activeMatchId.collectAsStateWithLifecycle()
-    val syncedBoardState by viewModel.syncedBoardState.collectAsStateWithLifecycle()
-    val realtimeGameSyncState by viewModel.realtimeGameSyncState.collectAsStateWithLifecycle()
-    val persistentMatchEventsState by viewModel.persistentMatchEventsState.collectAsStateWithLifecycle()
-    val gameEngineState by viewModel.gameEngineState.collectAsStateWithLifecycle()
-    val playerHand by viewModel.playerHand.collectAsStateWithLifecycle()
-    val lastHandshakeDiagnostic by viewModel.lastHandshakeDiagnostic.collectAsStateWithLifecycle()
     val vmStatusBanner by viewModel.statusBanner.collectAsStateWithLifecycle()
     val telemetrySnapshot by viewModel.telemetrySnapshot.collectAsStateWithLifecycle()
 
@@ -382,17 +415,100 @@ fun NexusTcgMainScreen(
     }
 
     val activeBanner = localBannerMessage ?: vmStatusBanner
-    val activeBaseSpec = BuiltInTcgCatalog.findBaseSpec(selectedBaseVariantId)
-    val activeUiProfile = BuiltInTcgCatalog.systemUiProfileFor(selectedBaseVariantId, activeClientNode)
     val registeredClients = (clientsState as? UiState.Success)?.data.orEmpty()
     val availableDecksList = (decksState as? UiState.Success)?.data.orEmpty()
     val availableMatchesList = (matchesState as? UiState.Success)?.data.orEmpty()
     val currentActiveMatch = availableMatchesList.firstOrNull { it.id == activeMatchId }
         ?: availableMatchesList.firstOrNull()
-    val connectedClientsList = registeredClients.filter { it.connectionStatus == "CONNECTED" }
 
-    var isRulesetInspectorOpen by rememberSaveable { mutableStateOf(false) }
-    var pendingClientLaunch by remember { mutableStateOf<PendingClientLaunchSelection?>(null) }
+    // Full-screen uncluttered Client Session Host when an ephemeral client is mounted
+    val mountedSession = activeEphemeralSession
+    val mountedPlayState = clientPlayState
+    if (mountedSession != null && mountedPlayState != null) {
+        BackHandler {
+            viewModel.closeActiveClientAndPurge()
+        }
+        val startingLife = remember(mountedSession.sessionId) {
+            mountedPlayState.playerLife.coerceAtLeast(1L)
+        }
+        val supportsElevation = ClientRenderSpaceMode.ARENA_3D in mountedSession.supportedRenderSpaces ||
+            ClientRenderSpaceMode.SPACE_2_5D in mountedSession.supportedRenderSpaces
+
+        MyApplicationTheme(baseVariantId = selectedBaseVariantId) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color(0xFF0A0E17))
+                    .windowInsetsPadding(WindowInsets.safeDrawing)
+                    .testTag("ephemeral_client_session_host")
+            ) {
+                // 1. Clean Life Counter Bar
+                Box(modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) {
+                    DuelDiskLpCounterBar(
+                        hostName = mountedSession.clientName,
+                        opponentName = "Opponent AI",
+                        hostLife = mountedPlayState.playerLife,
+                        opponentLife = mountedPlayState.opponentLife,
+                        startingLife = startingLife,
+                        turnNumber = mountedPlayState.turnNumber.toLong(),
+                        activePhaseCode = mountedPlayState.currentPhase.code,
+                        accentColor = ElectricCyan
+                    )
+                }
+
+                // 2. Unified 3D / 2.5D / 2D Client Viewport (scrollable if compact height)
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState())
+                ) {
+                    MultiSpaceClientViewport(
+                        session = mountedSession,
+                        playState = mountedPlayState,
+                        ephemeralDiskBytes = ephemeralDiskBytes,
+                        onSwitchRenderSpace = { viewModel.switchClientRenderSpace(it) },
+                        onExitAndPurge = { viewModel.closeActiveClientAndPurge() },
+                        onSelectAttacker = { viewModel.clientSelectAttacker(it) },
+                        onResolveAttack = { attackerSlot, targetSlot ->
+                            viewModel.clientResolveAttack(attackerSlot, targetSlot)
+                        },
+                        onTogglePosture = { viewModel.clientTogglePosture(it) },
+                        onAdjustElevation3D = { slotId, deltaY ->
+                            viewModel.clientAdjustElevation3D(slotId, deltaY)
+                        },
+                        onTriggerTwistAction = { viewModel.clientTriggerTwistAction() },
+                        onGridCellTap = { row, col -> viewModel.clientPlaceOnGrid(row, col) },
+                        onSelectLane = { lane -> viewModel.clientPlayToLane(lane) },
+                        onGwentAction = { rowKind, pass -> viewModel.clientGwentAction(rowKind, pass) },
+                        onRoguelikeEndTurn = { viewModel.clientRoguelikeAction(endTurn = true) }
+                    )
+                }
+
+                // 3. Uncluttered Color-Coded Hand Dock
+                ClientSessionHandDock(
+                    playState = mountedPlayState,
+                    supportsElevation = supportsElevation,
+                    onPlayCard = { idx, toBackRow, elevY ->
+                        viewModel.clientPlayHandCard(
+                            handIndex = idx,
+                            toBackRow = toBackRow,
+                            elevationY = elevY
+                        )
+                    },
+                    onDrawCard = { viewModel.clientDrawCard() },
+                    onEndTurn = { viewModel.clientEndTurn() }
+                )
+            }
+        }
+        return
+    }
+
+    if (currentSection != NexusSection.LAUNCHER) {
+        BackHandler {
+            currentSection = NexusSection.LAUNCHER
+        }
+    }
 
     MyApplicationTheme(baseVariantId = selectedBaseVariantId) {
         BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
@@ -415,16 +531,16 @@ fun NexusTcgMainScreen(
                                             modifier = Modifier
                                                 .size(8.dp)
                                                 .background(
-                                                    color = if (activeFormatBlueprint?.upstreamSourceLock == true) EmeraldReady else chameleonAccent,
+                                                    color = if (ephemeralDiskBytes == 0L) EmeraldReady else RadiantGold,
                                                     shape = CircleShape
                                                 )
                                         )
                                         Spacer(modifier = Modifier.width(6.dp))
                                         Text(
                                             text = if (isOfflineMode) {
-                                                "LOCAL OFFLINE • ${activeFormatBlueprint?.name ?: activeUiProfile.systemTitle}"
+                                                "OFFLINE LAUNCHER • 0 KB IDLE"
                                             } else {
-                                                activeFormatBlueprint?.name ?: activeUiProfile.systemTitle
+                                                "UNIVERSAL CLIENT LAUNCHER"
                                             },
                                             style = MaterialTheme.typography.labelSmall,
                                             color = if (isOfflineMode) RadiantGold else chameleonAccent,
@@ -437,29 +553,19 @@ fun NexusTcgMainScreen(
                             },
                             actions = {
                                 IconButton(
-                                    onClick = { isRulesetInspectorOpen = !isRulesetInspectorOpen },
-                                    modifier = Modifier.testTag("top_inspector_debug_button")
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Default.BugReport,
-                                        contentDescription = "Toggle Floating Ruleset & Protocol Inspector",
-                                        tint = if (isRulesetInspectorOpen) RadiantGold else chameleonAccent
-                                    )
-                                }
-                                IconButton(
                                     onClick = {
                                         pendingClientLaunch = PendingClientLaunchSelection(
                                             client = activeClientNode,
                                             baseVariantId = selectedBaseVariantId,
                                             activeMatchId = activeMatchId,
-                                            sourceLabel = "Top Bar Launch"
+                                            sourceLabel = "Separate Window"
                                         )
                                     },
                                     modifier = Modifier.testTag("open_active_client_window_top_button")
                                 ) {
                                     Icon(
                                         imageVector = Icons.Default.DesktopWindows,
-                                        contentDescription = "Open Active Client Window",
+                                        contentDescription = "Open Separate Client Window",
                                         tint = chameleonAccent
                                     )
                                 }
@@ -623,41 +729,63 @@ fun NexusTcgMainScreen(
 
                         Box(modifier = Modifier.fillMaxSize()) {
                             when (currentSection) {
-                                NexusSection.HUB -> {
-                                    MasterHubScreen(
+                                NexusSection.LAUNCHER -> {
+                                    ClientLauncherScreen(
                                         catalogBlueprints = allBlueprints,
-                                        companionApps = registryBundle.companionApps,
-                                        alignmentReport = alignmentReport,
-                                        activeFormatBlueprintId = activeFormatBlueprint?.id ?: "",
-                                        onSelectBlueprintForTabletop = { bp ->
-                                            activeFormatBlueprint = bp
-                                            if (bp.id in setOf("EDOPRO_BASE_MR5", "FORGE_MTG_BASE", "EDOPRO_CUSTOM_FORK", "FORGE_CUSTOM_CLONE", "HYBRID_FORGE_EDOPRO_MIX")) {
-                                                viewModel.selectBaseVariant(bp.id)
-                                            }
-                                            localBannerMessage = "Loaded '${bp.name}' (${bp.boardArchetype}) on Tabletop."
-                                            currentSection = NexusSection.TABLETOP
+                                        federatedCardPacks = allCardPacks,
+                                        ephemeralDiskBytes = ephemeralDiskBytes,
+                                        attachedScriptCount = attachedExternalScripts.size,
+                                        localHandshakeStatus = localHandshakeStatus,
+                                        trackedCardStatCount = telemetrySnapshot.cards.size,
+                                        onAttachLocalPackOrScripts = {
+                                            scriptPickerLauncher.launch(arrayOf("*/*"))
                                         },
-                                        onAddSynthesizedCombo = { combo ->
-                                            if (synthesizedCombos.none { it.id == combo.id }) {
-                                                synthesizedCombos.add(0, combo)
-                                            }
+                                        onClearAttachedScripts = {
+                                            viewModel.clearAttachedLocalScripts()
                                         },
-                                        onOpenSeparateClientWindow = { baseId ->
-                                            val matchingClient = registeredClients.firstOrNull { it.baseVariantId == baseId }
-                                            pendingClientLaunch = PendingClientLaunchSelection(
-                                                client = matchingClient,
-                                                baseVariantId = baseId,
-                                                activeMatchId = activeMatchId,
-                                                sourceLabel = "Master Hub"
+                                        onMountExternalZipPackSaf = {
+                                            externalPackagePickerLauncher.launch(arrayOf("application/zip", "application/octet-stream", "*/*"))
+                                        },
+                                        onLaunchUniqueTcg = { uniqueBp, pack ->
+                                            activeFormatBlueprint = uniqueBp
+                                            localBannerMessage = null
+                                            viewModel.launchEphemeralClient(
+                                                blueprint = uniqueBp,
+                                                activePack = pack,
+                                                fallbackClientId = "ULTIMATE_TCG_WIP",
+                                                fallbackClientName = "Unique TCG Client",
+                                                fallbackCategory = "FLAGSHIP_CUSTOM"
                                             )
                                         },
-                                        onOpenHandshakeArea = {
+                                        onLaunchClientBlueprint = { bp, pack ->
+                                            activeFormatBlueprint = bp
+                                            localBannerMessage = null
+                                            viewModel.launchEphemeralClient(
+                                                blueprint = bp,
+                                                activePack = pack
+                                            )
+                                        },
+                                        onLaunchComboClient = { comboSpec ->
+                                            localBannerMessage = null
+                                            viewModel.launchComboClient(comboSpec)
+                                        },
+                                        onVerifyLocalHandshake = {
+                                            viewModel.verifyLocalHandshake(context)
+                                            localBannerMessage = viewModel.localHandshakeStatus.value.summary
+                                        },
+                                        onImportLocalJsonSaf = {
+                                            localJsonImportLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
+                                        },
+                                        onExportTelemetrySaf = {
+                                            exportTelemetrySafLauncher.launch("card-usage-report.json")
+                                        },
+                                        onExportContractSaf = {
+                                            exportContractSafLauncher.launch("handshake-contract.json")
+                                        },
+                                        onOpenOptionalCloudSync = {
                                             vaultSubTab = 4
                                             currentSection = NexusSection.VAULT
-                                        },
-                                        onStatusMessage = { localBannerMessage = it },
-                                        splitOffSetCount = allCardPacks.count { it.isSplitOffSet },
-                                        trackedUsagePlays = telemetrySnapshot.totalPlaysRecorded
+                                        }
                                     )
                                 }
 
@@ -681,6 +809,11 @@ fun NexusTcgMainScreen(
                                             val parentPack = allCardPacks.firstOrNull { pack ->
                                                 pack.cards.any { it.cardId == card.cardId && it.targetClientId == card.targetClientId }
                                             }
+                                            val matchingBlueprint = allBlueprints.firstOrNull {
+                                                it.id.equals(card.targetClientId, ignoreCase = true)
+                                            } ?: allBlueprints.firstOrNull {
+                                                it.id.equals("ULTIMATE_TCG_WIP", ignoreCase = true)
+                                            }
                                             val template = CardTemplate(
                                                 id = card.cardId,
                                                 passcode = card.cardId.filter { it.isDigit() }.ifBlank { "89631139" },
@@ -701,8 +834,13 @@ fun NexusTcgMainScreen(
                                                 pipCost = card.pipCost
                                             )
                                             viewModel.addImportedCardToHandAndTrack(template, currentActiveMatch)
-                                            localBannerMessage = "Sent '${card.name}' (${card.cardOrigin.wireValue}) to Tabletop & live telemetry!"
-                                            currentSection = NexusSection.TABLETOP
+                                            activeFormatBlueprint = matchingBlueprint
+                                            viewModel.launchEphemeralClient(
+                                                blueprint = matchingBlueprint,
+                                                activePack = parentPack,
+                                                fallbackClientId = card.targetClientId.ifBlank { "ULTIMATE_TCG_WIP" },
+                                                fallbackClientName = matchingBlueprint?.name ?: "Unique TCG Client"
+                                            )
                                         },
                                         onAddPulledCardPacks = { packs ->
                                             packs.forEach { pack ->
@@ -731,82 +869,7 @@ fun NexusTcgMainScreen(
                                     )
                                 }
 
-                                NexusSection.TABLETOP -> {
-                                    TabletopArenaScreen(
-                                        selectedBaseVariantId = selectedBaseVariantId,
-                                        activeCustomVariant = activeCustomVariant,
-                                        activeClientNode = activeClientNode,
-                                        matchesState = matchesState,
-                                        activeMatchId = activeMatchId,
-                                        playerHand = playerHand,
-                                        syncedBoardState = syncedBoardState,
-                                        gameEngineState = gameEngineState,
-                                        onSelectMatch = { viewModel.selectActiveMatch(it) },
-                                        onLaunchMatch = { viewModel.launchMultiClientMatch(it) },
-                                        onBridgeClientsIntoMatch = { viewModel.bridgeConnectedClientsIntoMatch(it) },
-                                        onDrawCard = { baseId, match -> viewModel.drawCardToHand(baseId, match) },
-                                        onDeployCard = { match, card -> viewModel.deployCardToBattlefield(match, card) },
-                                        onExecuteCombatAndAdvanceTurn = { viewModel.executeCombatAndAdvanceTurn(it) },
-                                        onChangePhase = { match, phase -> viewModel.changeMatchPhase(match, phase) },
-                                        onStepGameEnginePhase = { viewModel.stepGameEnginePhase(it) },
-                                        onSelectGameEnginePhase = { phase, match -> viewModel.setGameEnginePhase(phase, match) },
-                                        onQueueCardEffect = { card, effectType, match -> viewModel.queueCardEffectOnStack(card, effectType, match) },
-                                        onResolveNextEffect = { viewModel.resolveNextStackEffect(it) },
-                                        onResolveAllEffects = { viewModel.resolveFullEffectStack(it) },
-                                        onAdjustResources = { delta, match -> viewModel.adjustMatchOrEngineResources(delta, match) },
-                                        onSetResourcesExact = { exact, match -> viewModel.setMatchOrEngineResources(exact, match) },
-                                        onRefillResources = { viewModel.refillMatchOrEngineResources(it) },
-                                        onExpandMaxResources = { viewModel.expandMatchOrEngineMaxResources(it) },
-                                        onRecordMatchActionLog = { match, logEntry -> viewModel.recordMatchActionLog(match, logEntry) },
-                                        onBroadcastBoardState = { match, placements, note, actor ->
-                                            viewModel.broadcastCanvasBoardState(match, placements, note, actor)
-                                        },
-                                        onTriggerPeerClientSyncMove = { match, placements ->
-                                            viewModel.triggerPeerClientBoardSyncMove(match, placements)
-                                        },
-                                        onRequestConfirmOpenClientWindow = { baseId, matchId ->
-                                            val matchingClient = registeredClients.firstOrNull { it.baseVariantId == baseId }
-                                            pendingClientLaunch = PendingClientLaunchSelection(
-                                                client = matchingClient,
-                                                baseVariantId = baseId,
-                                                activeMatchId = matchId,
-                                                sourceLabel = "Tabletop Arena"
-                                            )
-                                        },
-                                        discordDesignatedChannel = discordBridgeConfig.designatedChannelName,
-                                        onBroadcastGameStartToDiscord = { viewModel.broadcastGameStartToDiscord(match = it) },
-                                        onBroadcastMatchWinnerToDiscord = { viewModel.broadcastMatchWinnerToDiscord(match = it) },
-                                        realtimeGameSyncState = realtimeGameSyncState,
-                                        onSelectSyncSeat = { viewModel.setLocalSyncSeat(it) },
-                                        onJoinSyncMatchById = { viewModel.joinSyncedMatchById(it) },
-                                        onAdjustSyncedLifePoints = { seat, delta -> viewModel.adjustSyncedLifePoints(seat, delta) },
-                                        onSetSyncedLifePointsExact = { seat, exact -> viewModel.setSyncedLifePointsExact(seat, exact) },
-                                        onDeploySyncedCardForActiveSeat = { viewModel.deploySyncedCardForActiveSeat() },
-                                        onToggleSyncedZoneOrientation = { viewModel.toggleSyncedZoneOrientation(it) },
-                                        onRemoveSyncedZonePlacement = { viewModel.removeSyncedZonePlacement(it) },
-                                        onResetSyncedLifeAndBoard = { viewModel.resetSyncedLifeAndBoard() },
-                                        persistentEventsState = persistentMatchEventsState,
-                                        onLogQuickCardPlay = { viewModel.logQuickCardPlayedEvent(it) },
-                                        onLogQuickLifeReduction = { viewModel.logQuickLifeReductionEvent(it) },
-                                        onLogCustomGameEvent = { viewModel.logCustomGameEvent(it) },
-                                        activeFormatBlueprint = activeFormatBlueprint,
-                                        onRecordIcMemorialEntry = { entry -> icMemorialFeed.add(0, entry) },
-                                        telemetrySnapshot = telemetrySnapshot,
-                                        onSendUsageReportToCardMaker = sendUsageReportToCardMaker,
-                                        onStatusMessage = { localBannerMessage = it }
-                                    )
-                                }
-
-                                NexusSection.LORE -> {
-                                    LoreAvatarsMemorialScreen(
-                                        wikis = registryBundle.wikis,
-                                        icFeedEntries = icMemorialFeed.toList(),
-                                        onStatusMessage = { localBannerMessage = it },
-                                        federatedCardPacks = allCardPacks
-                                    )
-                                }
-
-                                NexusSection.DISCORD_SETTINGS -> {
+                                NexusSection.BRIDGE -> {
                                     DiscordSettingsHubScreen(
                                         initialSubTab = discordSubTab,
                                         selectedBaseVariantId = selectedBaseVariantId,
@@ -869,47 +932,9 @@ fun NexusTcgMainScreen(
                                     )
                                 }
                             }
-
-                            FloatingRulesetProtocolInspectorHost(
-                                isOpen = isRulesetInspectorOpen,
-                                onToggleOpen = { isRulesetInspectorOpen = it },
-                                activeBaseSpec = activeBaseSpec,
-                                activeCustomVariant = activeCustomVariant,
-                                uiProfile = activeUiProfile,
-                                activeClientNode = activeClientNode,
-                                connectedClients = connectedClientsList,
-                                lastHandshakeDiagnostic = lastHandshakeDiagnostic,
-                                gameEngineState = gameEngineState,
-                                syncedBoardState = syncedBoardState,
-                                onSelectBaseVariant = { viewModel.selectBaseVariant(it) },
-                                onResetToBaseStandard = { viewModel.resetToActiveBaseStandard() },
-                                onStepGameEnginePhase = { viewModel.stepGameEnginePhase(currentActiveMatch) }
-                            )
                         }
                     }
                 }
-            }
-
-            // Automatic On-Open Alignment & Update Check Pop-Up
-            val currentReport = alignmentReport
-            if (showAlignmentPopup && currentReport != null) {
-                StartupAlignmentDialog(
-                    report = currentReport,
-                    onOpenHandshakeArea = {
-                        showAlignmentPopup = false
-                        vaultSubTab = 4
-                        currentSection = NexusSection.VAULT
-                    },
-                    onOpenCardMakerApp = {
-                        showAlignmentPopup = false
-                        val res = NexusHubBridgeService.openCardMakerAppForHandshake(context)
-                        localBannerMessage = res.statusMessage
-                    },
-                    onDismissForCommitSha = {
-                        StartupAlignmentChecker.dismissForCommitKey(context, currentReport.effectiveCommitKey)
-                        showAlignmentPopup = false
-                    }
-                )
             }
 
             pendingClientLaunch?.let { selection ->
