@@ -1,10 +1,15 @@
 package com.example.ui.components
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
@@ -25,6 +30,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -36,6 +42,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
@@ -135,6 +142,8 @@ fun MultiSpaceClientViewport(
     onRoguelikeEndTurn: () -> Unit = {},
     onDrawCard: () -> Unit = {},
     onEndTurn: () -> Unit = {},
+    isPauseMenuOpen: Boolean = false,
+    onPauseMenuOpenChange: ((Boolean) -> Unit)? = null,
     skin: GameClientSkin = resolveGameClientSkin(
         clientId = session.clientId,
         displayName = session.clientName,
@@ -151,7 +160,11 @@ fun MultiSpaceClientViewport(
         (ClientRenderSpaceMode.ARENA_3D in session.supportedRenderSpaces ||
             ClientRenderSpaceMode.SPACE_2_5D in session.supportedRenderSpaces)
 
-    var showPauseMenu by remember { mutableStateOf(false) }
+    var internalShowPauseMenu by remember { mutableStateOf(false) }
+    val showPauseMenu = if (onPauseMenuOpenChange != null) isPauseMenuOpen else internalShowPauseMenu
+    val setPauseMenuOpen: (Boolean) -> Unit = { open ->
+        if (onPauseMenuOpenChange != null) onPauseMenuOpenChange(open) else internalShowPauseMenu = open
+    }
     var inspectedBoardCard by remember { mutableStateOf<CardTemplate?>(null) }
 
     // Reactive DuelVfxOverlay state wired directly to live gameplay events
@@ -267,95 +280,84 @@ fun MultiSpaceClientViewport(
         }
     }
 
-    Box(
+    BoxWithConstraints(
         modifier = modifier
             .fillMaxWidth()
             .testTag("multi_space_client_viewport")
     ) {
+        val hasBoundedHeight = constraints.hasBoundedHeight
+
         // 1. Full-Bleed Themed Tabletop Background
         ThemedTabletopBackground(
             skin = skin,
             modifier = Modifier.matchParentSize()
         )
 
-        // 2. Live Game Surface (Clean, Zero Dev Clutter)
+        // 2. Live Game Surface (Clean, Zero Dev Clutter, Fits on 1 Screen with Zero Scrolling)
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .then(if (hasBoundedHeight) Modifier.fillMaxHeight() else Modifier)
                 .padding(horizontal = 8.dp, vertical = 4.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
+            verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
-            // Top Edge: Opponent Face-Down Hand Fan + Subtle Resource Chip & Corner Pause Menu Button
-            Box(modifier = Modifier.fillMaxWidth()) {
-                OpponentHandFan(
-                    skin = skin,
-                    cardCount = playState.opponentDeck.size.coerceIn(3, 5),
-                    modifier = Modifier.align(Alignment.TopCenter)
-                )
+            // Top Edge: Opponent Face-Down Hand Fan sits cleanly centered with ZERO overlap
+            OpponentHandFan(
+                skin = skin,
+                cardCount = playState.opponentDeck.size.coerceIn(3, 5),
+                modifier = Modifier.fillMaxWidth()
+            )
 
-                // Top-left minimal resource / twist badge
-                Row(
+            // Slim Dedicated Utility Strip: Resource readout + optional Signature Twist action button
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 2.dp),
+                horizontalArrangement = if (manifest.twistActionLabel != null) {
+                    Arrangement.SpaceBetween
+                } else {
+                    Arrangement.Center
+                },
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
                     modifier = Modifier
-                        .align(Alignment.CenterStart)
-                        .padding(top = 4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(skin.boardTopColor.copy(alpha = 0.84f))
+                        .border(1.dp, skin.primaryAccent.copy(alpha = 0.55f), RoundedCornerShape(8.dp))
+                        .padding(horizontal = 8.dp, vertical = 3.dp)
+                        .testTag("mounted_rule_twist_ribbon")
                 ) {
+                    Text(
+                        text = economyReadout,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontSize = 10.sp,
+                        fontFamily = FontFamily.Monospace,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                manifest.twistActionLabel?.let { twistLabel ->
                     Box(
                         modifier = Modifier
                             .clip(RoundedCornerShape(8.dp))
-                            .background(skin.boardTopColor.copy(alpha = 0.82f))
-                            .border(1.dp, skin.primaryAccent.copy(alpha = 0.55f), RoundedCornerShape(8.dp))
-                            .padding(horizontal = 8.dp, vertical = 4.dp)
-                            .testTag("mounted_rule_twist_ribbon")
+                            .background(skin.secondaryAccent.copy(alpha = 0.22f))
+                            .border(1.1.dp, skin.secondaryAccent, RoundedCornerShape(8.dp))
+                            .clickable(enabled = !playState.isFinished, onClick = onTriggerTwistAction)
+                            .padding(horizontal = 9.dp, vertical = 3.dp)
+                            .testTag("signature_twist_action_button")
                     ) {
                         Text(
-                            text = economyReadout,
+                            text = twistLabel,
                             style = MaterialTheme.typography.labelSmall,
-                            fontFamily = FontFamily.Monospace,
-                            fontWeight = FontWeight.Bold,
-                            color = Color.White,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = skin.secondaryAccent,
                             maxLines = 1
                         )
                     }
-                    manifest.twistActionLabel?.let { twistLabel ->
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(skin.secondaryAccent.copy(alpha = 0.24f))
-                                .border(1.dp, skin.secondaryAccent, RoundedCornerShape(8.dp))
-                                .clickable(enabled = !playState.isFinished, onClick = onTriggerTwistAction)
-                                .padding(horizontal = 8.dp, vertical = 4.dp)
-                                .testTag("signature_twist_action_button")
-                        ) {
-                            Text(
-                                text = twistLabel,
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.ExtraBold,
-                                color = skin.secondaryAccent,
-                                maxLines = 1
-                            )
-                        }
-                    }
-                }
-
-                // Top-right Clean Corner Pause / Menu Button (48dp touch target)
-                IconButton(
-                    onClick = { showPauseMenu = true },
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .size(48.dp)
-                        .clip(CircleShape)
-                        .background(skin.boardTopColor.copy(alpha = 0.85f))
-                        .border(1.2.dp, skin.primaryAccent.copy(alpha = 0.75f), CircleShape)
-                        .testTag("game_pause_menu_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Menu,
-                        contentDescription = "Open Game Menu",
-                        tint = skin.primaryAccent,
-                        modifier = Modifier.size(22.dp)
-                    )
                 }
             }
 
@@ -377,92 +379,152 @@ fun MultiSpaceClientViewport(
             }
 
             // Active Board Routing wrapped in the matching GameClientSkin
+            val boardContainerModifier = if (hasBoundedHeight) {
+                Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+            } else {
+                Modifier
+                    .fillMaxWidth()
+                    .height(410.dp)
+            }
+
             when (boardMode) {
                 ClientBoardMode.TRIPLE_TRIAD_3X3 -> {
-                    ThemedNativeBoardContainer(skin = skin, title = manifest.familyLabel) {
-                        TripleTriad3x3Board(
+                    Column(
+                        modifier = if (hasBoundedHeight) {
+                            Modifier
+                                .weight(1f)
+                                .fillMaxWidth()
+                                .verticalScroll(rememberScrollState())
+                        } else Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        ThemedNativeBoardContainer(skin = skin, title = manifest.familyLabel) {
+                            TripleTriad3x3Board(
+                                playState = playState,
+                                onCellTap = onGridCellTap
+                            )
+                        }
+                        CenterMeridianBar(
                             playState = playState,
-                            onCellTap = onGridCellTap
+                            skin = skin,
+                            modeLabel = "3x3 GRID",
+                            onDirectAttack = {},
+                            onDrawCard = onDrawCard,
+                            onEndTurn = onEndTurn
                         )
                     }
-                    CenterMeridianBar(
-                        playState = playState,
-                        skin = skin,
-                        modeLabel = "3x3 GRID",
-                        onDirectAttack = {},
-                        onDrawCard = onDrawCard,
-                        onEndTurn = onEndTurn
-                    )
                 }
 
                 ClientBoardMode.TACTICAL_TERRAIN_5X5 -> {
-                    ThemedNativeBoardContainer(skin = skin, title = manifest.familyLabel) {
-                        TacticalTerrain5x5Board(
+                    Column(
+                        modifier = if (hasBoundedHeight) {
+                            Modifier
+                                .weight(1f)
+                                .fillMaxWidth()
+                                .verticalScroll(rememberScrollState())
+                        } else Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        ThemedNativeBoardContainer(skin = skin, title = manifest.familyLabel) {
+                            TacticalTerrain5x5Board(
+                                playState = playState,
+                                onCellTap = onGridCellTap
+                            )
+                        }
+                        CenterMeridianBar(
                             playState = playState,
-                            onCellTap = onGridCellTap
+                            skin = skin,
+                            modeLabel = "5x5 TERRAIN",
+                            onDirectAttack = {},
+                            onDrawCard = onDrawCard,
+                            onEndTurn = onEndTurn
                         )
                     }
-                    CenterMeridianBar(
-                        playState = playState,
-                        skin = skin,
-                        modeLabel = "5x5 TERRAIN",
-                        onDirectAttack = {},
-                        onDrawCard = onDrawCard,
-                        onEndTurn = onEndTurn
-                    )
                 }
 
                 ClientBoardMode.THREE_LOCATIONS_LANE,
                 ClientBoardMode.FOUR_LANE_SCALES -> {
-                    ThemedNativeBoardContainer(skin = skin, title = manifest.familyLabel) {
-                        LocationAndFourLaneBoard(
+                    Column(
+                        modifier = if (hasBoundedHeight) {
+                            Modifier
+                                .weight(1f)
+                                .fillMaxWidth()
+                                .verticalScroll(rememberScrollState())
+                        } else Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        ThemedNativeBoardContainer(skin = skin, title = manifest.familyLabel) {
+                            LocationAndFourLaneBoard(
+                                playState = playState,
+                                onSelectLane = onSelectLane
+                            )
+                        }
+                        CenterMeridianBar(
                             playState = playState,
-                            onSelectLane = onSelectLane
+                            skin = skin,
+                            modeLabel = "LANE STAGE",
+                            onDirectAttack = {},
+                            onDrawCard = onDrawCard,
+                            onEndTurn = onEndTurn
                         )
                     }
-                    CenterMeridianBar(
-                        playState = playState,
-                        skin = skin,
-                        modeLabel = "LANE STAGE",
-                        onDirectAttack = {},
-                        onDrawCard = onDrawCard,
-                        onEndTurn = onEndTurn
-                    )
                 }
 
                 ClientBoardMode.GWENT_THREE_ROWS -> {
-                    ThemedNativeBoardContainer(skin = skin, title = manifest.familyLabel) {
-                        GwentThreeRowBoard(
+                    Column(
+                        modifier = if (hasBoundedHeight) {
+                            Modifier
+                                .weight(1f)
+                                .fillMaxWidth()
+                                .verticalScroll(rememberScrollState())
+                        } else Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        ThemedNativeBoardContainer(skin = skin, title = manifest.familyLabel) {
+                            GwentThreeRowBoard(
+                                playState = playState,
+                                onPlayIntoRow = { rowKind -> onGwentAction(rowKind, false) },
+                                onPassRound = { onGwentAction(null, true) }
+                            )
+                        }
+                        CenterMeridianBar(
                             playState = playState,
-                            onPlayIntoRow = { rowKind -> onGwentAction(rowKind, false) },
-                            onPassRound = { onGwentAction(null, true) }
+                            skin = skin,
+                            modeLabel = "3-ROW SIEGE",
+                            onDirectAttack = {},
+                            onDrawCard = onDrawCard,
+                            onEndTurn = { onGwentAction(null, true) }
                         )
                     }
-                    CenterMeridianBar(
-                        playState = playState,
-                        skin = skin,
-                        modeLabel = "3-ROW SIEGE",
-                        onDirectAttack = {},
-                        onDrawCard = onDrawCard,
-                        onEndTurn = { onGwentAction(null, true) }
-                    )
                 }
 
                 ClientBoardMode.ROGUELIKE_INTENT_STAGE -> {
-                    ThemedNativeBoardContainer(skin = skin, title = manifest.familyLabel) {
-                        RoguelikeIntentStage(
+                    Column(
+                        modifier = if (hasBoundedHeight) {
+                            Modifier
+                                .weight(1f)
+                                .fillMaxWidth()
+                                .verticalScroll(rememberScrollState())
+                        } else Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        ThemedNativeBoardContainer(skin = skin, title = manifest.familyLabel) {
+                            RoguelikeIntentStage(
+                                playState = playState,
+                                onEndTurn = onRoguelikeEndTurn
+                            )
+                        }
+                        CenterMeridianBar(
                             playState = playState,
+                            skin = skin,
+                            modeLabel = "SPIRE STAGE",
+                            onDirectAttack = {},
+                            onDrawCard = onDrawCard,
                             onEndTurn = onRoguelikeEndTurn
                         )
                     }
-                    CenterMeridianBar(
-                        playState = playState,
-                        skin = skin,
-                        modeLabel = "SPIRE STAGE",
-                        onDirectAttack = {},
-                        onDrawCard = onDrawCard,
-                        onEndTurn = onRoguelikeEndTurn
-                    )
                 }
 
                 ClientBoardMode.STANDARD_ROWS -> {
@@ -477,7 +539,8 @@ fun MultiSpaceClientViewport(
                                     selectedSlotId?.let { triggerResolvedAttack(it, null) }
                                 },
                                 onDrawCard = onDrawCard,
-                                onEndTurn = onEndTurn
+                                onEndTurn = onEndTurn,
+                                modifier = boardContainerModifier
                             )
                         }
 
@@ -491,30 +554,39 @@ fun MultiSpaceClientViewport(
                                     selectedSlotId?.let { triggerResolvedAttack(it, null) }
                                 },
                                 onDrawCard = onDrawCard,
-                                onEndTurn = onEndTurn
+                                onEndTurn = onEndTurn,
+                                modifier = boardContainerModifier
                             )
                         }
 
                         ClientRenderSpaceMode.ARENA_3D -> {
-                            Arena3DSpatialViewport(
-                                playState = playState,
-                                skin = skin,
-                                mountedObjMeshes = session.mountedObjMeshes,
-                                onSlotTap = handleSlotTap,
-                                onDirectAttack = {
-                                    selectedSlotId?.let { triggerResolvedAttack(it, null) }
-                                }
-                            )
-                            CenterMeridianBar(
-                                playState = playState,
-                                skin = skin,
-                                modeLabel = "3D SPACE",
-                                onDirectAttack = {
-                                    selectedSlotId?.let { triggerResolvedAttack(it, null) }
-                                },
-                                onDrawCard = onDrawCard,
-                                onEndTurn = onEndTurn
-                            )
+                            Column(
+                                modifier = boardContainerModifier,
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Arena3DSpatialViewport(
+                                    playState = playState,
+                                    skin = skin,
+                                    mountedObjMeshes = session.mountedObjMeshes,
+                                    onSlotTap = handleSlotTap,
+                                    onDirectAttack = {
+                                        selectedSlotId?.let { triggerResolvedAttack(it, null) }
+                                    },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .fillMaxWidth()
+                                )
+                                CenterMeridianBar(
+                                    playState = playState,
+                                    skin = skin,
+                                    modeLabel = "3D SPACE",
+                                    onDirectAttack = {
+                                        selectedSlotId?.let { triggerResolvedAttack(it, null) }
+                                    },
+                                    onDrawCard = onDrawCard,
+                                    onEndTurn = onEndTurn
+                                )
+                            }
                         }
                     }
                 }
@@ -639,7 +711,7 @@ fun MultiSpaceClientViewport(
             ephemeralDiskBytes = ephemeralDiskBytes,
             onSwitchRenderSpace = onSwitchRenderSpace,
             onExitAndPurge = onExitAndPurge,
-            onDismiss = { showPauseMenu = false }
+            onDismiss = { setPauseMenuOpen(false) }
         )
     }
 
@@ -713,7 +785,8 @@ private fun Playmat2DViewport(
     onSlotLongPress: (ClientBoardEntity) -> Unit,
     onDirectAttack: () -> Unit,
     onDrawCard: () -> Unit,
-    onEndTurn: () -> Unit
+    onEndTurn: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     val oppBack = playState.entities.filter { it.isOpponent && it.isBackRow }
     val oppFront = playState.entities.filter { it.isOpponent && !it.isBackRow }
@@ -721,11 +794,10 @@ private fun Playmat2DViewport(
     val plrBack = playState.entities.filter { !it.isOpponent && it.isBackRow }
 
     Column(
-        modifier = Modifier
-            .fillMaxWidth()
+        modifier = modifier
             .padding(vertical = 2.dp)
             .testTag("viewport_playmat_2d"),
-        verticalArrangement = Arrangement.spacedBy(5.dp)
+        verticalArrangement = Arrangement.spacedBy(4.dp)
     ) {
         PlaymatCardRow(
             slots = oppBack,
@@ -733,7 +805,10 @@ private fun Playmat2DViewport(
             selectedAttackerSlotId = playState.selectedAttackerSlotId,
             onSlotTap = onSlotTap,
             onSlotLongPress = onSlotLongPress,
-            isElevated25D = false
+            isElevated25D = false,
+            modifier = Modifier
+                .weight(1.0f)
+                .fillMaxWidth()
         )
         PlaymatCardRow(
             slots = oppFront,
@@ -741,7 +816,10 @@ private fun Playmat2DViewport(
             selectedAttackerSlotId = playState.selectedAttackerSlotId,
             onSlotTap = onSlotTap,
             onSlotLongPress = onSlotLongPress,
-            isElevated25D = false
+            isElevated25D = false,
+            modifier = Modifier
+                .weight(1.45f)
+                .fillMaxWidth()
         )
 
         CenterMeridianBar(
@@ -759,7 +837,10 @@ private fun Playmat2DViewport(
             selectedAttackerSlotId = playState.selectedAttackerSlotId,
             onSlotTap = onSlotTap,
             onSlotLongPress = onSlotLongPress,
-            isElevated25D = false
+            isElevated25D = false,
+            modifier = Modifier
+                .weight(1.45f)
+                .fillMaxWidth()
         )
         PlaymatCardRow(
             slots = plrBack,
@@ -767,7 +848,10 @@ private fun Playmat2DViewport(
             selectedAttackerSlotId = playState.selectedAttackerSlotId,
             onSlotTap = onSlotTap,
             onSlotLongPress = onSlotLongPress,
-            isElevated25D = false
+            isElevated25D = false,
+            modifier = Modifier
+                .weight(1.0f)
+                .fillMaxWidth()
         )
     }
 }
@@ -780,7 +864,8 @@ private fun Space25DViewport(
     onSlotLongPress: (ClientBoardEntity) -> Unit,
     onDirectAttack: () -> Unit,
     onDrawCard: () -> Unit,
-    onEndTurn: () -> Unit
+    onEndTurn: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     val oppBack = playState.entities.filter { it.isOpponent && it.isBackRow }
     val oppFront = playState.entities.filter { it.isOpponent && !it.isBackRow }
@@ -788,33 +873,47 @@ private fun Space25DViewport(
     val plrBack = playState.entities.filter { !it.isOpponent && it.isBackRow }
 
     Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .graphicsLayer {
-                rotationX = 18f
-                cameraDistance = 16f * density
-            }
-            .padding(vertical = 4.dp)
+        modifier = modifier
+            .padding(vertical = 2.dp)
             .testTag("viewport_space_2_5d"),
-        verticalArrangement = Arrangement.spacedBy(7.dp)
+        verticalArrangement = Arrangement.spacedBy(4.dp)
     ) {
-        PlaymatCardRow(
-            slots = oppBack,
-            skin = skin,
-            selectedAttackerSlotId = playState.selectedAttackerSlotId,
-            onSlotTap = onSlotTap,
-            onSlotLongPress = onSlotLongPress,
-            isElevated25D = true
-        )
-        PlaymatCardRow(
-            slots = oppFront,
-            skin = skin,
-            selectedAttackerSlotId = playState.selectedAttackerSlotId,
-            onSlotTap = onSlotTap,
-            onSlotLongPress = onSlotLongPress,
-            isElevated25D = true
-        )
+        // Opponent playmat half tilted in 2.5D perspective
+        Column(
+            modifier = Modifier
+                .weight(2.45f)
+                .fillMaxWidth()
+                .graphicsLayer {
+                    rotationX = 18f
+                    cameraDistance = 16f * density
+                },
+            verticalArrangement = Arrangement.spacedBy(5.dp)
+        ) {
+            PlaymatCardRow(
+                slots = oppBack,
+                skin = skin,
+                selectedAttackerSlotId = playState.selectedAttackerSlotId,
+                onSlotTap = onSlotTap,
+                onSlotLongPress = onSlotLongPress,
+                isElevated25D = true,
+                modifier = Modifier
+                    .weight(1.0f)
+                    .fillMaxWidth()
+            )
+            PlaymatCardRow(
+                slots = oppFront,
+                skin = skin,
+                selectedAttackerSlotId = playState.selectedAttackerSlotId,
+                onSlotTap = onSlotTap,
+                onSlotLongPress = onSlotLongPress,
+                isElevated25D = true,
+                modifier = Modifier
+                    .weight(1.45f)
+                    .fillMaxWidth()
+            )
+        }
 
+        // Center Meridian stays completely flat and upright for crisp taps
         CenterMeridianBar(
             playState = playState,
             skin = skin,
@@ -824,22 +923,40 @@ private fun Space25DViewport(
             onEndTurn = onEndTurn
         )
 
-        PlaymatCardRow(
-            slots = plrFront,
-            skin = skin,
-            selectedAttackerSlotId = playState.selectedAttackerSlotId,
-            onSlotTap = onSlotTap,
-            onSlotLongPress = onSlotLongPress,
-            isElevated25D = true
-        )
-        PlaymatCardRow(
-            slots = plrBack,
-            skin = skin,
-            selectedAttackerSlotId = playState.selectedAttackerSlotId,
-            onSlotTap = onSlotTap,
-            onSlotLongPress = onSlotLongPress,
-            isElevated25D = true
-        )
+        // Player playmat half tilted in 2.5D perspective
+        Column(
+            modifier = Modifier
+                .weight(2.45f)
+                .fillMaxWidth()
+                .graphicsLayer {
+                    rotationX = 18f
+                    cameraDistance = 16f * density
+                },
+            verticalArrangement = Arrangement.spacedBy(5.dp)
+        ) {
+            PlaymatCardRow(
+                slots = plrFront,
+                skin = skin,
+                selectedAttackerSlotId = playState.selectedAttackerSlotId,
+                onSlotTap = onSlotTap,
+                onSlotLongPress = onSlotLongPress,
+                isElevated25D = true,
+                modifier = Modifier
+                    .weight(1.45f)
+                    .fillMaxWidth()
+            )
+            PlaymatCardRow(
+                slots = plrBack,
+                skin = skin,
+                selectedAttackerSlotId = playState.selectedAttackerSlotId,
+                onSlotTap = onSlotTap,
+                onSlotLongPress = onSlotLongPress,
+                isElevated25D = true,
+                modifier = Modifier
+                    .weight(1.0f)
+                    .fillMaxWidth()
+            )
+        }
     }
 }
 
@@ -850,10 +967,41 @@ private fun PlaymatCardRow(
     selectedAttackerSlotId: String?,
     onSlotTap: (ClientBoardEntity) -> Unit,
     onSlotLongPress: (ClientBoardEntity) -> Unit,
-    isElevated25D: Boolean
+    isElevated25D: Boolean,
+    modifier: Modifier = Modifier
 ) {
+    val hasValidTargetInRow = selectedAttackerSlotId != null && slots.any { it.isOpponent && it.card != null }
+    val targetPulseAlpha: Float
+    val targetPulseScale: Float
+    if (hasValidTargetInRow) {
+        val pulseTransition = rememberInfiniteTransition(label = "combatTargetPulse")
+        val animAlpha by pulseTransition.animateFloat(
+            initialValue = 0.72f,
+            targetValue = 1.0f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 520),
+                repeatMode = RepeatMode.Reverse
+            ),
+            label = "targetAlpha"
+        )
+        val animScale by pulseTransition.animateFloat(
+            initialValue = 0.94f,
+            targetValue = 1.07f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 520),
+                repeatMode = RepeatMode.Reverse
+            ),
+            label = "targetScale"
+        )
+        targetPulseAlpha = animAlpha
+        targetPulseScale = animScale
+    } else {
+        targetPulseAlpha = 1f
+        targetPulseScale = 1f
+    }
+
     Row(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = modifier,
         horizontalArrangement = Arrangement.spacedBy(5.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -863,21 +1011,21 @@ private fun PlaymatCardRow(
             val isValidTarget = selectedAttackerSlotId != null && entity.isOpponent && card != null
             val zoneGlowColor = when {
                 isSelectedAttacker -> RadiantGold
-                isValidTarget -> CrimsonAlert
+                isValidTarget -> CrimsonAlert.copy(alpha = targetPulseAlpha)
                 entity.isOpponent -> CrimsonAlert.copy(alpha = 0.42f)
                 else -> skin.slotBorderColor.copy(alpha = 0.45f)
             }
-            val liftDp = if (isElevated25D && card != null) (-(entity.coord3D.y * 14f) - 2f).dp else 0.dp
+            val liftDp = if (isElevated25D && card != null) (-(entity.coord3D.y * 12f) - 2f).dp else 0.dp
 
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
                     .weight(1f)
-                    .aspectRatio(0.71f)
+                    .fillMaxHeight()
                     .clip(RoundedCornerShape(9.dp))
                     .background(skin.slotFillColor.copy(alpha = if (card != null) 0.25f else 0.48f))
                     .border(
-                        width = if (isSelectedAttacker || isValidTarget) 1.5.dp else 1.dp,
+                        width = if (isValidTarget) 2.dp else if (isSelectedAttacker) 1.6.dp else 1.dp,
                         color = zoneGlowColor,
                         shape = RoundedCornerShape(9.dp)
                     )
@@ -889,21 +1037,21 @@ private fun PlaymatCardRow(
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.Center,
-                        modifier = Modifier.padding(4.dp)
+                        modifier = Modifier.padding(2.dp)
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(14.dp)
+                                .size(12.dp)
                                 .border(
                                     width = 1.dp,
                                     color = zoneGlowColor.copy(alpha = 0.55f),
                                     shape = RoundedCornerShape(3.dp)
                                 )
                         )
-                        Spacer(Modifier.height(3.dp))
+                        Spacer(Modifier.height(2.dp))
                         Text(
                             text = entity.label,
-                            fontSize = 7.5.sp,
+                            fontSize = 7.sp,
                             fontFamily = FontFamily.Monospace,
                             color = skin.slotBorderColor.copy(alpha = 0.55f),
                             maxLines = 1
@@ -914,8 +1062,8 @@ private fun PlaymatCardRow(
                         Box(
                             modifier = Modifier
                                 .align(Alignment.BottomCenter)
-                                .fillMaxWidth(0.82f)
-                                .height(8.dp)
+                                .fillMaxWidth(0.78f)
+                                .height(6.dp)
                                 .clip(CircleShape)
                                 .background(Color.Black.copy(alpha = 0.52f))
                         )
@@ -933,7 +1081,7 @@ private fun PlaymatCardRow(
                         onClick = { onSlotTap(entity) },
                         onLongClick = { onSlotLongPress(entity) },
                         modifier = Modifier
-                            .fillMaxSize()
+                            .fillMaxHeight()
                             .padding(2.dp)
                             .offset(y = liftDp)
                             .then(
@@ -947,6 +1095,40 @@ private fun PlaymatCardRow(
                                 } else Modifier
                             )
                     )
+
+                    // Pulsing Crimson ⚔ TARGET overlay on valid enemy targets during combat targeting
+                    if (isValidTarget) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .align(Alignment.Center)
+                                .zIndex(4f)
+                                .graphicsLayer {
+                                    scaleX = targetPulseScale
+                                    scaleY = targetPulseScale
+                                    alpha = targetPulseAlpha
+                                }
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(
+                                    Brush.horizontalGradient(
+                                        listOf(Color(0xFFC80028), CrimsonAlert, Color(0xFF9B001C))
+                                    )
+                                )
+                                .border(1.2.dp, RadiantGold, RoundedCornerShape(6.dp))
+                                .clickable { onSlotTap(entity) }
+                                .padding(horizontal = 5.dp, vertical = 2.dp)
+                                .testTag("combat_target_badge_${entity.slotId}")
+                        ) {
+                            Text(
+                                text = "⚔ TARGET",
+                                color = Color.White,
+                                fontSize = 8.5.sp,
+                                fontWeight = FontWeight.Black,
+                                fontFamily = FontFamily.Monospace,
+                                maxLines = 1
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -961,7 +1143,8 @@ private fun Arena3DSpatialViewport(
     skin: GameClientSkin,
     mountedObjMeshes: Map<String, LoadedObjMesh3D> = emptyMap(),
     onSlotTap: (ClientBoardEntity) -> Unit,
-    onDirectAttack: () -> Unit
+    onDirectAttack: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     var yawDeg by remember { mutableFloatStateOf(16f) }
     var pitchDeg by remember { mutableFloatStateOf(30f) }
@@ -1004,9 +1187,9 @@ private fun Arena3DSpatialViewport(
     }
 
     Box(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
-            .height(310.dp)
+            .heightIn(min = 240.dp)
             .clip(shape)
             .background(
                 Brush.verticalGradient(
@@ -1433,13 +1616,13 @@ fun ClientSessionHandDock(
             }
         }
 
-        // Overlapping Fanned Arc of Illustrated TcgGameCards
+        // Overlapping Fanned Arc of Illustrated TcgGameCards (compact 132.dp idle dock height)
         if (hand.isEmpty()) {
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(104.dp)
+                    .height(124.dp)
                     .padding(horizontal = 16.dp)
             ) {
                 OutlinedButton(
@@ -1460,10 +1643,10 @@ fun ClientSessionHandDock(
             BoxWithConstraints(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(152.dp),
+                    .height(124.dp),
                 contentAlignment = Alignment.BottomCenter
             ) {
-                val cardWidth = if (maxWidth < 380.dp) 82.dp else 94.dp
+                val cardWidth = if (maxWidth < 380.dp) 74.dp else 84.dp
                 val count = hand.size
                 val mid = (count - 1) / 2f
                 val maxAvailableSpread = (maxWidth - cardWidth - 16.dp).coerceAtLeast(0.dp)
@@ -1472,7 +1655,7 @@ fun ClientSessionHandDock(
                     0.dp
                 } else {
                     val fitted = maxAvailableSpread / (count - 1)
-                    minOf(idealStep, fitted).coerceAtLeast(42.dp)
+                    minOf(idealStep, fitted).coerceAtLeast(40.dp)
                 }
                 val totalFanWidth = cardWidth + step * (count - 1)
                 val needsScroll = totalFanWidth > maxWidth - 8.dp
@@ -1481,7 +1664,7 @@ fun ClientSessionHandDock(
                     Box(
                         modifier = Modifier
                             .width(if (needsScroll) totalFanWidth + 24.dp else maxWidth)
-                            .height(152.dp),
+                            .height(124.dp),
                         contentAlignment = Alignment.BottomCenter
                     ) {
                         hand.forEachIndexed { idx, card ->
@@ -1502,9 +1685,9 @@ fun ClientSessionHandDock(
 
                             val t = idx - mid
                             val xOffset = step * t
-                            val arcDropDp = (t * t * 3.4f).coerceAtMost(18f).dp
-                            val targetYOffset = if (isLifted) (-24).dp else arcDropDp
-                            val targetRot = if (isLifted) 0f else (t * 5.2f).coerceIn(-16f, 16f)
+                            val arcDropDp = (t * t * 3.0f).coerceAtMost(15f).dp
+                            val targetYOffset = if (isLifted) (-22).dp else arcDropDp
+                            val targetRot = if (isLifted) 0f else (t * 5.0f).coerceIn(-15f, 15f)
 
                             val animatedY by animateDpAsState(
                                 targetValue = targetYOffset,

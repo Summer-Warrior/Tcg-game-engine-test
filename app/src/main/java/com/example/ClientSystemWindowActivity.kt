@@ -73,10 +73,10 @@ import com.example.engine.ClientSessionPlayState
 import com.example.engine.EphemeralClientSession
 import com.example.engine.EphemeralClientSessionManager
 import com.example.engine.OnDemandClientRuntimeReducer
+import com.example.ui.components.AdaptiveGameTopHud
 import com.example.ui.components.ClientSessionHandDock
-import com.example.ui.components.DuelDiskLpCounterBar
 import com.example.ui.components.MultiSpaceClientViewport
-import com.example.ui.theme.ElectricCyan
+import com.example.ui.components.resolveGameClientSkin
 import com.example.ui.theme.MyApplicationTheme
 
 /**
@@ -437,19 +437,22 @@ fun ClientSystemStandaloneScreen(
                 }
                 val supportsElevation = ClientRenderSpaceMode.ARENA_3D in mountedSession.supportedRenderSpaces ||
                     ClientRenderSpaceMode.SPACE_2_5D in mountedSession.supportedRenderSpaces
-
-                Box(modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)) {
-                    DuelDiskLpCounterBar(
-                        hostName = mountedSession.clientName,
-                        opponentName = "Opponent AI",
-                        hostLife = currentPlayState.playerLife,
-                        opponentLife = currentPlayState.opponentLife,
-                        startingLife = startingLife,
-                        turnNumber = currentPlayState.turnNumber.toLong(),
-                        activePhaseCode = currentPlayState.currentPhase.code,
-                        accentColor = ElectricCyan
+                val windowSkin = remember(mountedSession.clientId, mountedSession.clientName, currentPlayState.activeManifest) {
+                    resolveGameClientSkin(
+                        clientId = mountedSession.clientId,
+                        displayName = mountedSession.clientName,
+                        manifest = currentPlayState.activeManifest ?: mountedSession.ruleManifest
                     )
                 }
+                var showWindowPauseMenu by remember(mountedSession.sessionId) { mutableStateOf(false) }
+
+                AdaptiveGameTopHud(
+                    playState = currentPlayState,
+                    startingLife = startingLife,
+                    skin = windowSkin,
+                    onOpenMenu = { showWindowPauseMenu = true },
+                    hostName = mountedSession.clientName
+                )
 
                 Box(
                     modifier = Modifier
@@ -467,6 +470,9 @@ fun ClientSystemStandaloneScreen(
                             }
                         },
                         onExitAndPurge = onCloseAndPurgeWindow,
+                        isPauseMenuOpen = showWindowPauseMenu,
+                        onPauseMenuOpenChange = { showWindowPauseMenu = it },
+                        skin = windowSkin,
                         onSelectAttacker = { slotId ->
                             playState = ClientSessionPlayReducer.selectAttacker(currentPlayState, slotId)
                         },

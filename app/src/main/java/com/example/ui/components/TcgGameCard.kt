@@ -43,6 +43,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -55,6 +56,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -206,7 +208,7 @@ fun TcgGameCard(
     Box(
         modifier = modifier
             .testTag("tcg_game_card_${card.id}")
-            .aspectRatio(cardAspectRatio)
+            .aspectRatio(cardAspectRatio, matchHeightConstraintsFirst = isOnField)
             .graphicsLayer {
                 rotationZ = rotationDeg
                 alpha = if (hasAttacked) 0.76f else 1f
@@ -227,22 +229,8 @@ fun TcgGameCard(
             .border(width = borderWidth, color = borderColor, shape = outerShape)
             .then(interactiveModifier)
     ) {
-        when (skin.style) {
-            GameClientStyle.CYBER_DUEL_DISK -> DuelDiskCardFrame(
-                card = card,
-                artRes = artRes,
-                isFoil = isFoil,
-                skin = skin
-            )
-
-            GameClientStyle.PLANAR_TABLETOP -> PlanarTabletopCardFrame(
-                card = card,
-                artRes = artRes,
-                isFoil = isFoil,
-                skin = skin
-            )
-
-            GameClientStyle.HERO_TAVERN_BOARD -> if (isHeroMinionToken) {
+        if (isOnField) {
+            if (isHeroMinionToken) {
                 HeroMinionTokenFrame(
                     card = card,
                     artRes = artRes,
@@ -250,34 +238,57 @@ fun TcgGameCard(
                     skin = skin
                 )
             } else {
-                HeroHandCardFrame(
+                BattlefieldArtFirstCardFrame(
                     card = card,
                     artRes = artRes,
                     isFoil = isFoil,
                     skin = skin
                 )
             }
+        } else {
+            when (skin.style) {
+                GameClientStyle.CYBER_DUEL_DISK -> DuelDiskCardFrame(
+                    card = card,
+                    artRes = artRes,
+                    isFoil = isFoil,
+                    skin = skin
+                )
 
-            GameClientStyle.STADIUM_ENERGY_MAT -> StadiumFullArtCardFrame(
-                card = card,
-                artRes = artRes,
-                isFoil = isFoil,
-                skin = skin
-            )
+                GameClientStyle.PLANAR_TABLETOP -> PlanarTabletopCardFrame(
+                    card = card,
+                    artRes = artRes,
+                    isFoil = isFoil,
+                    skin = skin
+                )
 
-            GameClientStyle.TACTICAL_LANE_STAGE -> TacticalLaneCardFrame(
-                card = card,
-                artRes = artRes,
-                isFoil = isFoil,
-                skin = skin
-            )
+                GameClientStyle.HERO_TAVERN_BOARD -> HeroHandCardFrame(
+                    card = card,
+                    artRes = artRes,
+                    isFoil = isFoil,
+                    skin = skin
+                )
 
-            GameClientStyle.SPIRE_ROGUELIKE_STAGE -> SpireRoguelikeCardFrame(
-                card = card,
-                artRes = artRes,
-                isFoil = isFoil,
-                skin = skin
-            )
+                GameClientStyle.STADIUM_ENERGY_MAT -> StadiumFullArtCardFrame(
+                    card = card,
+                    artRes = artRes,
+                    isFoil = isFoil,
+                    skin = skin
+                )
+
+                GameClientStyle.TACTICAL_LANE_STAGE -> TacticalLaneCardFrame(
+                    card = card,
+                    artRes = artRes,
+                    isFoil = isFoil,
+                    skin = skin
+                )
+
+                GameClientStyle.SPIRE_ROGUELIKE_STAGE -> SpireRoguelikeCardFrame(
+                    card = card,
+                    artRes = artRes,
+                    isFoil = isFoil,
+                    skin = skin
+                )
+            }
         }
 
         if (isDefenseOrTapped) {
@@ -285,19 +296,172 @@ fun TcgGameCard(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
                     .padding(top = 2.dp)
-                    .background(Color.Black.copy(alpha = 0.72f), RoundedCornerShape(4.dp))
+                    .background(Color.Black.copy(alpha = 0.78f), RoundedCornerShape(4.dp))
                     .padding(horizontal = 4.dp, vertical = 1.dp)
             ) {
                 Text(
                     text = if (skin.style == GameClientStyle.CYBER_DUEL_DISK) "DEF" else "TAP",
                     color = RadiantGold,
-                    fontSize = 7.sp,
+                    fontSize = 7.5.sp,
                     fontWeight = FontWeight.Black,
                     maxLines = 1
                 )
             }
         }
     }
+}
+
+/**
+ * Clipped card artwork renderer that zooms [R.drawable.img_card_arcane] by 1.28x
+ * so its baked-in outer border text is cropped out cleanly.
+ */
+@Composable
+private fun CardArtworkImage(
+    @DrawableRes artRes: Int,
+    contentDescription: String,
+    modifier: Modifier = Modifier
+) {
+    val zoomMod = if (artRes == R.drawable.img_card_arcane) {
+        Modifier.graphicsLayer {
+            scaleX = 1.28f
+            scaleY = 1.28f
+        }
+    } else {
+        Modifier
+    }
+    Box(modifier = modifier.clipToBounds()) {
+        Image(
+            painter = painterResource(id = artRes),
+            contentDescription = contentDescription,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier
+                .fillMaxSize()
+                .then(zoomMod)
+        )
+    }
+}
+
+/**
+ * Art-First Battlefield Mode (Master Duel / MTG Arena style):
+ * Full-bleed artwork filling ~80%+ of the card, subtle top name ribbon,
+ * and ONE oversized high-contrast bottom stat pill (11.sp bold monospace).
+ */
+@Composable
+private fun BattlefieldArtFirstCardFrame(
+    card: CardTemplate,
+    @DrawableRes artRes: Int,
+    isFoil: Boolean,
+    skin: GameClientSkin
+) {
+    val statText = when (skin.style) {
+        GameClientStyle.STADIUM_ENERGY_MAT -> "PWR ${formatBattlefieldStat(card.attack)}"
+        else -> "${formatBattlefieldStat(card.attack)}/${formatBattlefieldStat(card.defense)}"
+    }
+    val (pillBg, pillTextColor, pillBorder) = when (skin.style) {
+        GameClientStyle.PLANAR_TABLETOP -> Triple(
+            Brush.horizontalGradient(listOf(Color(0xFFF3E4C5), Color(0xFFD2AF75))),
+            Color(0xFF1F140A),
+            Color(0xFF6B4B1E)
+        )
+        GameClientStyle.STADIUM_ENERGY_MAT -> Triple(
+            Brush.horizontalGradient(listOf(Color(0xFFFFD53D), Color(0xFFFFA726))),
+            Color(0xFF0A101C),
+            Color.White
+        )
+        GameClientStyle.TACTICAL_LANE_STAGE -> Triple(
+            Brush.horizontalGradient(listOf(Color(0xFF0C1F2B), Color(0xFF123244))),
+            skin.primaryAccent,
+            skin.primaryAccent
+        )
+        GameClientStyle.SPIRE_ROGUELIKE_STAGE -> Triple(
+            Brush.horizontalGradient(listOf(Color(0xFF2B1022), Color(0xFF160B1D))),
+            Color(0xFFFFD6DF),
+            skin.primaryAccent
+        )
+        else -> Triple(
+            Brush.horizontalGradient(listOf(Color(0xFF0B1526), Color(0xFF182A46))),
+            Color(0xFFFFE57F),
+            skin.primaryAccent
+        )
+    }
+
+    Box(modifier = Modifier.fillMaxSize()) {
+        // Full-bleed artwork (~80%+ visual focus)
+        CardArtworkImage(
+            artRes = artRes,
+            contentDescription = "${card.name} battlefield artwork",
+            modifier = Modifier
+                .fillMaxSize()
+                .then(
+                    if (isFoil) Modifier.foilShimmerOverlay(style = skin.foilStyle, intensity = 0.24f)
+                    else Modifier
+                )
+        )
+
+        // Subtle dark top/bottom scrims for contrast without hiding artwork
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        colorStops = arrayOf(
+                            0.0f to Color.Black.copy(alpha = 0.68f),
+                            0.22f to Color.Transparent,
+                            0.72f to Color.Transparent,
+                            1.0f to Color.Black.copy(alpha = 0.84f)
+                        )
+                    )
+                )
+        )
+
+        // Subtle Top Name Ribbon
+        Box(
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .fillMaxWidth()
+                .background(Color.Black.copy(alpha = 0.60f))
+                .padding(horizontal = 4.dp, vertical = 2.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = card.name,
+                color = Color.White,
+                fontSize = 7.5.sp,
+                fontWeight = FontWeight.ExtraBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.Center
+            )
+        }
+
+        // Single Oversized High-Contrast Bottom Stat Pill (11.sp bold monospace)
+        Box(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .padding(horizontal = 3.dp, vertical = 3.dp)
+                .background(pillBg, RoundedCornerShape(6.dp))
+                .border(1.1.dp, pillBorder.copy(alpha = 0.9f), RoundedCornerShape(6.dp))
+                .padding(horizontal = 4.dp, vertical = 2.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = statText,
+                color = pillTextColor,
+                fontSize = 11.sp,
+                fontFamily = FontFamily.Monospace,
+                fontWeight = FontWeight.Black,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Clip
+            )
+        }
+    }
+}
+
+private fun formatBattlefieldStat(value: Int): String = when {
+    value >= 10000 -> "${value / 1000}K"
+    else -> value.toString()
 }
 
 @Composable
@@ -385,10 +549,9 @@ private fun DuelDiskCardFrame(
                     .clip(RoundedCornerShape(3.dp))
                     .border(1.2.dp, Color(0xFFB6C6D8), RoundedCornerShape(3.dp))
             ) {
-                Image(
-                    painter = painterResource(id = artRes),
+                CardArtworkImage(
+                    artRes = artRes,
                     contentDescription = "${card.name} artwork",
-                    contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize()
                 )
                 Box(
@@ -520,10 +683,9 @@ private fun PlanarTabletopCardFrame(
                     .clip(RoundedCornerShape(3.dp))
                     .border(1.4.dp, brassTrim, RoundedCornerShape(3.dp))
             ) {
-                Image(
-                    painter = painterResource(id = artRes),
+                CardArtworkImage(
+                    artRes = artRes,
                     contentDescription = "${card.name} artwork",
-                    contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize()
                 )
             }
@@ -631,10 +793,9 @@ private fun HeroHandCardFrame(
                         RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp, bottomStart = 6.dp, bottomEnd = 6.dp)
                     )
             ) {
-                Image(
-                    painter = painterResource(id = artRes),
+                CardArtworkImage(
+                    artRes = artRes,
                     contentDescription = "${card.name} artwork",
-                    contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize()
                 )
             }
@@ -744,26 +905,25 @@ private fun HeroMinionTokenFrame(
                 else Modifier
             )
     ) {
-        val compact = maxWidth < 86.dp
-        val orbSize = if (compact) 20.dp else 25.dp
+        val compact = maxWidth < 80.dp
+        val orbSize = if (compact) 23.dp else 28.dp
 
-        Image(
-            painter = painterResource(id = artRes),
+        CardArtworkImage(
+            artRes = artRes,
             contentDescription = "${card.name} minion token",
-            contentScale = ContentScale.Crop,
             modifier = Modifier.fillMaxSize()
         )
 
-        // Subtle metallic vignette and name pill
+        // Subtle metallic vignette and top name ribbon
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .background(
                     Brush.verticalGradient(
                         listOf(
-                            Color.Black.copy(alpha = 0.35f),
+                            Color.Black.copy(alpha = 0.55f),
                             Color.Transparent,
-                            Color.Black.copy(alpha = 0.72f)
+                            Color.Black.copy(alpha = 0.65f)
                         )
                     )
                 )
@@ -772,23 +932,23 @@ private fun HeroMinionTokenFrame(
         Text(
             text = card.name,
             color = Color(0xFFFFF4D6),
-            fontSize = if (compact) 6.5.sp else 8.sp,
+            fontSize = 7.5.sp,
             fontWeight = FontWeight.ExtraBold,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             textAlign = TextAlign.Center,
             modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .padding(bottom = if (compact) 14.dp else 18.dp, start = 8.dp, end = 8.dp)
+                .align(Alignment.TopCenter)
+                .padding(top = 4.dp, start = 8.dp, end = 8.dp)
                 .background(Color.Black.copy(alpha = 0.62f), RoundedCornerShape(6.dp))
                 .padding(horizontal = 4.dp, vertical = 1.dp)
         )
 
-        // Bottom-Left Golden ATK Orb
+        // Bottom-Left Golden ATK Orb (11.sp bold monospace)
         Box(
             modifier = Modifier
                 .align(Alignment.BottomStart)
-                .padding(3.dp)
+                .padding(2.dp)
                 .size(orbSize)
                 .background(
                     Brush.radialGradient(listOf(Color(0xFFFFE57F), Color(0xFFB5720C))),
@@ -800,17 +960,18 @@ private fun HeroMinionTokenFrame(
             Text(
                 text = formatCompactOrbStat(card.attack),
                 color = Color(0xFF1F1203),
-                fontSize = if (compact) 7.5.sp else 9.sp,
+                fontSize = 11.sp,
+                fontFamily = FontFamily.Monospace,
                 fontWeight = FontWeight.Black,
                 maxLines = 1
             )
         }
 
-        // Bottom-Right Crimson HP Orb
+        // Bottom-Right Crimson HP Orb (11.sp bold monospace)
         Box(
             modifier = Modifier
                 .align(Alignment.BottomEnd)
-                .padding(3.dp)
+                .padding(2.dp)
                 .size(orbSize)
                 .background(
                     Brush.radialGradient(listOf(Color(0xFFFF6B7D), Color(0xFFA61224))),
@@ -822,7 +983,8 @@ private fun HeroMinionTokenFrame(
             Text(
                 text = formatCompactOrbStat(card.defense),
                 color = Color.White,
-                fontSize = if (compact) 7.5.sp else 9.sp,
+                fontSize = 11.sp,
+                fontFamily = FontFamily.Monospace,
                 fontWeight = FontWeight.Black,
                 maxLines = 1
             )
@@ -841,10 +1003,9 @@ private fun StadiumFullArtCardFrame(
         val compact = maxWidth < 92.dp
 
         // Full-art glossy card image
-        Image(
-            painter = painterResource(id = artRes),
+        CardArtworkImage(
+            artRes = artRes,
             contentDescription = "${card.name} full artwork",
-            contentScale = ContentScale.Crop,
             modifier = Modifier
                 .fillMaxSize()
                 .then(
@@ -998,10 +1159,9 @@ private fun TacticalLaneCardFrame(
                     .clip(RoundedCornerShape(4.dp))
                     .border(1.dp, skin.primaryAccent.copy(alpha = 0.7f), RoundedCornerShape(4.dp))
             ) {
-                Image(
-                    painter = painterResource(id = artRes),
+                CardArtworkImage(
+                    artRes = artRes,
                     contentDescription = "${card.name} tactical artwork",
-                    contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize()
                 )
             }
@@ -1100,10 +1260,9 @@ private fun SpireRoguelikeCardFrame(
                     .clip(RoundedCornerShape(5.dp))
                     .border(1.2.dp, skin.secondaryAccent.copy(alpha = 0.75f), RoundedCornerShape(5.dp))
             ) {
-                Image(
-                    painter = painterResource(id = artRes),
+                CardArtworkImage(
+                    artRes = artRes,
                     contentDescription = "${card.name} spire artwork",
-                    contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize()
                 )
             }

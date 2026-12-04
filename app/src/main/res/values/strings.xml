@@ -1,11 +1,11 @@
 <resources>
     <string name="app_name">NexusTCG</string>
-    <string name="hero_subtitle">Multi-TCG Engine &amp; MPV Card Maker Bridge</string>
+    <string name="hero_subtitle">Collectible Multi-TCG Arena</string>
     <string name="sign_in_google">Sign in with Google</string>
     <string name="sign_out">Sign out</string>
-    <string name="nav_launcher">Launcher</string>
-    <string name="nav_deck_packs">Deck / Packs</string>
-    <string name="nav_bridge_sync">Bridge / Sync</string>
+    <string name="nav_launcher">Play</string>
+    <string name="nav_deck_packs">Decks</string>
+    <string name="nav_bridge_sync">Social</string>
     <string name="nav_hub">Hub</string>
     <string name="nav_vault">Vault</string>
     <string name="nav_tabletop">Tabletop</string>

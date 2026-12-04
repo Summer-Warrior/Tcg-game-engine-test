@@ -44,11 +44,11 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DesktopWindows
-import androidx.compose.material.icons.filled.Hub
-import androidx.compose.material.icons.filled.RocketLaunch
+import androidx.compose.material.icons.filled.Groups
+import androidx.compose.material.icons.filled.SportsEsports
 import androidx.compose.material.icons.filled.Style
-import androidx.compose.material.icons.outlined.Hub
-import androidx.compose.material.icons.outlined.RocketLaunch
+import androidx.compose.material.icons.outlined.Groups
+import androidx.compose.material.icons.outlined.SportsEsports
 import androidx.compose.material.icons.outlined.Style
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -77,6 +77,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
@@ -109,10 +111,9 @@ import com.example.data.StartupAlignmentChecker
 import com.example.engine.CatalogBlueprint
 import com.example.engine.ClientRenderSpaceMode
 import com.example.engine.EphemeralClientSessionManager
+import com.example.ui.components.AdaptiveGameTopHud
 import com.example.ui.components.ClientSessionHandDock
 import com.example.ui.components.ConfirmOpenClientWindowDialog
-import com.example.ui.components.DuelDiskLpCounterBar
-import com.example.ui.components.GameClientStyle
 import com.example.ui.components.MultiSpaceClientViewport
 import com.example.ui.components.PendingClientLaunchSelection
 import com.example.ui.components.ThemedTabletopBackground
@@ -201,8 +202,8 @@ enum class NexusSection(
     LAUNCHER(
         routeId = "launcher",
         labelResId = R.string.nav_launcher,
-        selectedIcon = Icons.Filled.RocketLaunch,
-        unselectedIcon = Icons.Outlined.RocketLaunch
+        selectedIcon = Icons.Filled.SportsEsports,
+        unselectedIcon = Icons.Outlined.SportsEsports
     ),
     VAULT(
         routeId = "vault",
@@ -213,8 +214,8 @@ enum class NexusSection(
     BRIDGE(
         routeId = "bridge",
         labelResId = R.string.nav_bridge_sync,
-        selectedIcon = Icons.Filled.Hub,
-        unselectedIcon = Icons.Outlined.Hub
+        selectedIcon = Icons.Filled.Groups,
+        unselectedIcon = Icons.Outlined.Groups
     )
 }
 
@@ -474,6 +475,8 @@ fun NexusTcgMainScreen(
                     )
                 }
 
+                var showGamePauseMenu by remember(mountedSession.sessionId) { mutableStateOf(false) }
+
                 // Full-bleed edge-to-edge TCG tabletop — Material TopAppBar, NavBar & outer chrome hidden
                 Box(
                     modifier = Modifier
@@ -486,60 +489,60 @@ fun NexusTcgMainScreen(
                         modifier = Modifier.fillMaxSize()
                     )
 
-                    Column(
+                    Box(
                         modifier = Modifier
                             .fillMaxSize()
                             .windowInsetsPadding(WindowInsets.safeDrawing)
                     ) {
-                        // Slim skin-tinted LP/Life bar (Hero Tavern mode uses centered Hero Portrait Shields)
-                        if (activeSkin.style != GameClientStyle.HERO_TAVERN_BOARD) {
-                            Box(modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)) {
-                                DuelDiskLpCounterBar(
-                                    hostName = mountedSession.clientName,
-                                    opponentName = "Opponent AI",
-                                    hostLife = mountedPlayState.playerLife,
-                                    opponentLife = mountedPlayState.opponentLife,
-                                    startingLife = startingLife,
-                                    turnNumber = mountedPlayState.turnNumber.toLong(),
-                                    activePhaseCode = mountedPlayState.currentPhase.code,
-                                    accentColor = activeSkin.primaryAccent
+                        Column(modifier = Modifier.fillMaxSize()) {
+                            // Authentic style-specific Top HUD with integrated Pause / Menu (☰) button
+                            AdaptiveGameTopHud(
+                                playState = mountedPlayState,
+                                startingLife = startingLife,
+                                skin = activeSkin,
+                                onOpenMenu = { showGamePauseMenu = true },
+                                hostName = mountedSession.clientName
+                            )
+
+                            // Live Themed Battlefield Viewport filling exact remaining height (ZERO vertical scrolling)
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxWidth()
+                            ) {
+                                MultiSpaceClientViewport(
+                                    session = mountedSession,
+                                    playState = mountedPlayState,
+                                    ephemeralDiskBytes = ephemeralDiskBytes,
+                                    onSwitchRenderSpace = { viewModel.switchClientRenderSpace(it) },
+                                    onExitAndPurge = { viewModel.closeActiveClientAndPurge() },
+                                    onSelectAttacker = { viewModel.clientSelectAttacker(it) },
+                                    onResolveAttack = { attackerSlot, targetSlot ->
+                                        viewModel.clientResolveAttack(attackerSlot, targetSlot)
+                                    },
+                                    onTogglePosture = { viewModel.clientTogglePosture(it) },
+                                    onAdjustElevation3D = { slotId, deltaY ->
+                                        viewModel.clientAdjustElevation3D(slotId, deltaY)
+                                    },
+                                    onTriggerTwistAction = { viewModel.clientTriggerTwistAction() },
+                                    onGridCellTap = { row, col -> viewModel.clientPlaceOnGrid(row, col) },
+                                    onSelectLane = { lane -> viewModel.clientPlayToLane(lane) },
+                                    onGwentAction = { rowKind, pass -> viewModel.clientGwentAction(rowKind, pass) },
+                                    onRoguelikeEndTurn = { viewModel.clientRoguelikeAction(endTurn = true) },
+                                    onDrawCard = { viewModel.clientDrawCard() },
+                                    onEndTurn = { viewModel.clientEndTurn() },
+                                    isPauseMenuOpen = showGamePauseMenu,
+                                    onPauseMenuOpenChange = { showGamePauseMenu = it },
+                                    skin = activeSkin,
+                                    modifier = Modifier.fillMaxSize()
                                 )
                             }
+
+                            // Exact reserved height for idle hand dock so floating quick-action bar overlays without board shift
+                            Spacer(modifier = Modifier.height(132.dp))
                         }
 
-                        // Live Themed Battlefield Viewport
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .fillMaxWidth()
-                                .verticalScroll(rememberScrollState())
-                        ) {
-                            MultiSpaceClientViewport(
-                                session = mountedSession,
-                                playState = mountedPlayState,
-                                ephemeralDiskBytes = ephemeralDiskBytes,
-                                onSwitchRenderSpace = { viewModel.switchClientRenderSpace(it) },
-                                onExitAndPurge = { viewModel.closeActiveClientAndPurge() },
-                                onSelectAttacker = { viewModel.clientSelectAttacker(it) },
-                                onResolveAttack = { attackerSlot, targetSlot ->
-                                    viewModel.clientResolveAttack(attackerSlot, targetSlot)
-                                },
-                                onTogglePosture = { viewModel.clientTogglePosture(it) },
-                                onAdjustElevation3D = { slotId, deltaY ->
-                                    viewModel.clientAdjustElevation3D(slotId, deltaY)
-                                },
-                                onTriggerTwistAction = { viewModel.clientTriggerTwistAction() },
-                                onGridCellTap = { row, col -> viewModel.clientPlaceOnGrid(row, col) },
-                                onSelectLane = { lane -> viewModel.clientPlayToLane(lane) },
-                                onGwentAction = { rowKind, pass -> viewModel.clientGwentAction(rowKind, pass) },
-                                onRoguelikeEndTurn = { viewModel.clientRoguelikeAction(endTurn = true) },
-                                onDrawCard = { viewModel.clientDrawCard() },
-                                onEndTurn = { viewModel.clientEndTurn() },
-                                skin = activeSkin
-                            )
-                        }
-
-                        // Fanned Curved Hand Dock with Floating Quick-Action Bar
+                        // Fanned Curved Hand Dock with Floating Quick-Action Bar overlaying cleanly above the bottom edge
                         ClientSessionHandDock(
                             playState = mountedPlayState,
                             supportsElevation = supportsElevation,
@@ -552,7 +555,8 @@ fun NexusTcgMainScreen(
                             },
                             onDrawCard = { viewModel.clientDrawCard() },
                             onEndTurn = { viewModel.clientEndTurn() },
-                            skin = activeSkin
+                            skin = activeSkin,
+                            modifier = Modifier.align(Alignment.BottomCenter)
                         )
                     }
                 }
@@ -561,126 +565,177 @@ fun NexusTcgMainScreen(
             val isExpanded = maxWidth >= 600.dp
 
             Scaffold(
+                containerColor = Color(0xFF070B14),
                 contentWindowInsets = WindowInsets.safeDrawing,
                 topBar = {
-                    Column {
-                        TopAppBar(
-                            title = {
-                                Column {
-                                    Text(
-                                        text = stringResource(id = R.string.app_name),
-                                        style = MaterialTheme.typography.titleLarge,
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    )
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(8.dp)
-                                                .background(
-                                                    color = if (ephemeralDiskBytes == 0L) EmeraldReady else RadiantGold,
-                                                    shape = CircleShape
-                                                )
-                                        )
-                                        Spacer(modifier = Modifier.width(6.dp))
+                    if (currentSection != NexusSection.LAUNCHER) {
+                        Column {
+                            TopAppBar(
+                                title = {
+                                    Column {
                                         Text(
-                                            text = if (isOfflineMode) {
-                                                "OFFLINE LAUNCHER • 0 KB IDLE"
-                                            } else {
-                                                "UNIVERSAL CLIENT LAUNCHER"
-                                            },
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = if (isOfflineMode) RadiantGold else chameleonAccent,
-                                            fontWeight = FontWeight.SemiBold,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
+                                            text = stringResource(id = R.string.app_name),
+                                            style = MaterialTheme.typography.titleLarge,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(8.dp)
+                                                    .background(
+                                                        color = if (ephemeralDiskBytes == 0L) EmeraldReady else RadiantGold,
+                                                        shape = CircleShape
+                                                    )
+                                            )
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Text(
+                                                text = if (currentSection == NexusSection.VAULT) {
+                                                    "DECK VAULT & CARD ATLAS"
+                                                } else {
+                                                    "SOCIAL & COMMUNITY BRIDGE"
+                                                },
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = if (isOfflineMode) RadiantGold else chameleonAccent,
+                                                fontWeight = FontWeight.SemiBold,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
+                                },
+                                actions = {
+                                    IconButton(
+                                        onClick = {
+                                            pendingClientLaunch = PendingClientLaunchSelection(
+                                                client = activeClientNode,
+                                                baseVariantId = selectedBaseVariantId,
+                                                activeMatchId = activeMatchId,
+                                                sourceLabel = "Separate Window"
+                                            )
+                                        },
+                                        modifier = Modifier.testTag("open_active_client_window_top_button")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.DesktopWindows,
+                                            contentDescription = "Open Separate Client Window",
+                                            tint = chameleonAccent
                                         )
                                     }
-                                }
-                            },
-                            actions = {
-                                IconButton(
-                                    onClick = {
-                                        pendingClientLaunch = PendingClientLaunchSelection(
-                                            client = activeClientNode,
-                                            baseVariantId = selectedBaseVariantId,
-                                            activeMatchId = activeMatchId,
-                                            sourceLabel = "Separate Window"
-                                        )
-                                    },
-                                    modifier = Modifier.testTag("open_active_client_window_top_button")
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Default.DesktopWindows,
-                                        contentDescription = "Open Separate Client Window",
-                                        tint = chameleonAccent
-                                    )
-                                }
-                                IconButton(
-                                    onClick = {
-                                        if (isOfflineMode) {
-                                            onExitOfflineMode()
-                                        } else {
-                                            signOut(credentialManager = credentialManager, scope = scope)
-                                        }
-                                    },
-                                    modifier = Modifier.testTag("sign_out_button")
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.AutoMirrored.Filled.Logout,
-                                        contentDescription = if (isOfflineMode) {
-                                            "Exit Offline Mode & Sign In"
-                                        } else {
-                                            stringResource(id = R.string.sign_out)
+                                    IconButton(
+                                        onClick = {
+                                            if (isOfflineMode) {
+                                                onExitOfflineMode()
+                                            } else {
+                                                signOut(credentialManager = credentialManager, scope = scope)
+                                            }
                                         },
-                                        tint = if (isOfflineMode) RadiantGold else MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                            },
-                            colors = TopAppBarDefaults.topAppBarColors(
-                                containerColor = MaterialTheme.colorScheme.surface
+                                        modifier = Modifier.testTag("sign_out_button")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.AutoMirrored.Filled.Logout,
+                                            contentDescription = if (isOfflineMode) {
+                                                "Exit Offline Mode & Sign In"
+                                            } else {
+                                                stringResource(id = R.string.sign_out)
+                                            },
+                                            tint = if (isOfflineMode) RadiantGold else MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                },
+                                colors = TopAppBarDefaults.topAppBarColors(
+                                    containerColor = Color(0xFF0A0F1C)
+                                )
                             )
-                        )
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(2.dp)
-                                .background(chameleonAccent.copy(alpha = 0.65f))
-                        )
-                    }
-                },
-                bottomBar = {
-                    if (!isExpanded) {
-                        Column {
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .height(1.5.dp)
-                                    .background(chameleonAccent.copy(alpha = 0.55f))
+                                    .background(
+                                        Brush.horizontalGradient(
+                                            listOf(
+                                                Color.Transparent,
+                                                chameleonAccent.copy(alpha = 0.72f),
+                                                Color.Transparent
+                                            )
+                                        )
+                                    )
                             )
-                            NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
+                        }
+                    }
+                },
+                bottomBar = {
+                    if (!isExpanded) {
+                        Column(
+                            modifier = Modifier.background(
+                                Brush.verticalGradient(
+                                    listOf(Color(0xF00B1120), Color(0xFF060A12))
+                                )
+                            )
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(1.5.dp)
+                                    .background(
+                                        Brush.horizontalGradient(
+                                            listOf(
+                                                Color.Transparent,
+                                                ElectricCyan.copy(alpha = 0.65f),
+                                                chameleonAccent.copy(alpha = 0.75f),
+                                                Color.Transparent
+                                            )
+                                        )
+                                    )
+                            )
+                            NavigationBar(
+                                containerColor = Color.Transparent,
+                                tonalElevation = 0.dp
+                            ) {
                                 NexusSection.entries.forEach { section ->
                                     val selected = currentSection == section
                                     NavigationBarItem(
                                         selected = selected,
                                         onClick = { currentSection = section },
                                         icon = {
-                                            Icon(
-                                                imageVector = if (selected) section.selectedIcon else section.unselectedIcon,
-                                                contentDescription = stringResource(id = section.labelResId)
-                                            )
+                                            Box(
+                                                contentAlignment = Alignment.Center,
+                                                modifier = if (selected) {
+                                                    Modifier.drawBehind {
+                                                        drawCircle(
+                                                            brush = Brush.radialGradient(
+                                                                listOf(
+                                                                    chameleonAccent.copy(alpha = 0.42f),
+                                                                    Color.Transparent
+                                                                )
+                                                            ),
+                                                            radius = size.maxDimension * 0.95f
+                                                        )
+                                                    }
+                                                } else {
+                                                    Modifier
+                                                }
+                                            ) {
+                                                Icon(
+                                                    imageVector = if (selected) section.selectedIcon else section.unselectedIcon,
+                                                    contentDescription = stringResource(id = section.labelResId)
+                                                )
+                                            }
                                         },
                                         label = {
                                             Text(
                                                 text = stringResource(id = section.labelResId),
                                                 style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.Medium,
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis
                                             )
                                         },
                                         colors = NavigationBarItemDefaults.colors(
                                             selectedIconColor = chameleonAccent,
-                                            selectedTextColor = chameleonAccent,
-                                            indicatorColor = chameleonAccent.copy(alpha = 0.18f)
+                                            selectedTextColor = Color.White,
+                                            unselectedIconColor = Color(0xFF8393AD),
+                                            unselectedTextColor = Color(0xFF8393AD),
+                                            indicatorColor = chameleonAccent.copy(alpha = 0.20f)
                                         ),
                                         modifier = Modifier.testTag("nav_tab_${section.routeId}")
                                     )
@@ -697,7 +752,7 @@ fun NexusTcgMainScreen(
                 ) {
                     if (isExpanded) {
                         NavigationRail(
-                            containerColor = MaterialTheme.colorScheme.surface,
+                            containerColor = Color(0xFF0A0F1C),
                             modifier = Modifier.fillMaxHeight()
                         ) {
                             NexusSection.entries.forEach { section ->
@@ -714,13 +769,16 @@ fun NexusTcgMainScreen(
                                     label = {
                                         Text(
                                             text = stringResource(id = section.labelResId),
-                                            style = MaterialTheme.typography.labelSmall
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.Medium
                                         )
                                     },
                                     colors = NavigationRailItemDefaults.colors(
                                         selectedIconColor = chameleonAccent,
-                                        selectedTextColor = chameleonAccent,
-                                        indicatorColor = chameleonAccent.copy(alpha = 0.18f)
+                                        selectedTextColor = Color.White,
+                                        unselectedIconColor = Color(0xFF8393AD),
+                                        unselectedTextColor = Color(0xFF8393AD),
+                                        indicatorColor = chameleonAccent.copy(alpha = 0.20f)
                                     ),
                                     modifier = Modifier.testTag("rail_tab_${section.routeId}")
                                 )
@@ -831,6 +889,14 @@ fun NexusTcgMainScreen(
                                         onOpenOptionalCloudSync = {
                                             vaultSubTab = 4
                                             currentSection = NexusSection.VAULT
+                                        },
+                                        isOfflineMode = isOfflineMode,
+                                        onAccountAction = {
+                                            if (isOfflineMode) {
+                                                onExitOfflineMode()
+                                            } else {
+                                                signOut(credentialManager = credentialManager, scope = scope)
+                                            }
                                         }
                                     )
                                 }

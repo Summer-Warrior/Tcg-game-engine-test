@@ -23,9 +23,9 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CloudOff
-import androidx.compose.material.icons.filled.Hub
-import androidx.compose.material.icons.filled.Security
+import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.Style
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -279,7 +279,7 @@ fun AuthScreen(
                                 .padding(16.dp)
                         ) {
                             Text(
-                                text = "NEXUSTCG ENGINE v4.0",
+                                text = "COLLECTIBLE TCG ARENA",
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.primary
                             )
@@ -303,7 +303,7 @@ fun AuthScreen(
                     Spacer(modifier = Modifier.height(12.dp))
 
                     Text(
-                        text = "Configure multi-TCG base variants, include external desktop & peer clients, verify base-variant protocol handshakes, and launch synchronized tabletop matches.",
+                        text = "Choose your Trading Card Game and step into a custom-fitted battlefield — complete with illustrated cards, foil finishes, and deck building.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         textAlign = TextAlign.Center
@@ -313,11 +313,11 @@ fun AuthScreen(
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceEvenly
+                        horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally)
                     ) {
-                        FeaturePill(icon = Icons.Default.Hub, label = "Client Bridge")
-                        FeaturePill(icon = Icons.Default.Security, label = "Base-Variant Lock")
-                        FeaturePill(icon = Icons.Default.Style, label = "3+ TCG Engines")
+                        FeaturePill(icon = Icons.Default.Style, label = "160+ TCG Rulesets")
+                        FeaturePill(icon = Icons.Default.AutoAwesome, label = "Adaptive Tables")
+                        FeaturePill(icon = Icons.Default.Layers, label = "Deck Vault")
                     }
 
                     if (errorMessage != null) {
@@ -393,12 +393,12 @@ fun AuthScreen(
                     ) {
                         Icon(
                             imageVector = Icons.Default.CloudOff,
-                            contentDescription = "Enter Launcher Offline",
+                            contentDescription = "Play Offline",
                             modifier = Modifier.size(18.dp)
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
-                            text = "Enter Launcher (Offline)",
+                            text = "Play Offline",
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.SemiBold
                         )
@@ -407,7 +407,7 @@ fun AuthScreen(
                     Spacer(modifier = Modifier.height(8.dp))
 
                     Text(
-                        text = "Launch the Unique 3D/2.5D/2D TCG Client or 160+ ephemeral game clients locally without signing in. Sign in with Google anytime for Cloud Sync.",
+                        text = "Jump straight into offline duels anytime, or sign in with Google to sync your decks and collection.",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         textAlign = TextAlign.Center
@@ -430,19 +430,20 @@ private fun FeaturePill(
                 color = MaterialTheme.colorScheme.surfaceVariant,
                 shape = RoundedCornerShape(50)
             )
-            .padding(horizontal = 10.dp, vertical = 6.dp)
+            .padding(horizontal = 8.dp, vertical = 5.dp)
     ) {
         Icon(
             imageVector = icon,
             contentDescription = label,
             tint = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.size(14.dp)
+            modifier = Modifier.size(13.dp)
         )
-        Spacer(modifier = Modifier.width(6.dp))
+        Spacer(modifier = Modifier.width(4.dp))
         Text(
             text = label,
             style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurface
+            color = MaterialTheme.colorScheme.onSurface,
+            maxLines = 1
         )
     }
 }

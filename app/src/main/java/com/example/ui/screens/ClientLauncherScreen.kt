@@ -29,15 +29,21 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.AttachFile
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.FolderZip
+import androidx.compose.material.icons.filled.GridOn
 import androidx.compose.material.icons.filled.Hub
+import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.filled.ViewInAr
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -63,12 +69,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -82,10 +91,13 @@ import com.example.R
 import com.example.data.FederatedCardPack
 import com.example.data.LocalHandshakeStatus
 import com.example.engine.CatalogBlueprint
+import com.example.engine.ClientBoardMode
+import com.example.engine.ClientRuleManifest
 import com.example.engine.ClientRuleManifestResolver
 import com.example.engine.ComboClientSpec
 import com.example.ui.components.GameClientSkin
 import com.example.ui.components.GameClientSkinResolver
+import com.example.ui.components.GameClientStyle
 import com.example.ui.components.TcgVisualArchetype
 import com.example.ui.components.formatEphemeralBytes
 import com.example.ui.components.resolveGameClientSkin
@@ -136,6 +148,8 @@ fun ClientLauncherScreen(
     onExportTelemetrySaf: () -> Unit = {},
     onExportContractSaf: () -> Unit = {},
     onOpenOptionalCloudSync: () -> Unit = {},
+    isOfflineMode: Boolean = false,
+    onAccountAction: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     // 0 = Main TCG Game Lobby, 1 = Combo Launcher, 2 = Local Bridge & Packs
@@ -208,46 +222,76 @@ fun ClientLauncherScreen(
                 }
             }
 
-            // Compact "Packs & Tools" button (48dp height touch target)
+            // Right Controls: Compact "Packs & Tools" + Account / Sign-Out Icon Button
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                modifier = Modifier
-                    .heightIn(min = 48.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(LobbySurface)
-                    .border(
-                        width = 1.1.dp,
-                        color = if (attachedScriptCount > 0 || ephemeralDiskBytes > 0L) RadiantGold else ElectricCyan.copy(alpha = 0.55f),
-                        shape = RoundedCornerShape(12.dp)
-                    )
-                    .clickable { showPacksToolsSheet = true }
-                    .padding(horizontal = 12.dp, vertical = 8.dp)
-                    .testTag("packs_and_tools_button")
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Box {
-                    Icon(
-                        imageVector = Icons.Default.Tune,
-                        contentDescription = "Packs and Tools",
-                        tint = if (attachedScriptCount > 0) RadiantGold else ElectricCyan,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    if (attachedScriptCount > 0 || ephemeralDiskBytes > 0L) {
-                        Box(
-                            modifier = Modifier
-                                .align(Alignment.TopEnd)
-                                .size(7.dp)
-                                .background(RadiantGold, CircleShape)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(LobbySurface)
+                        .border(
+                            width = 1.1.dp,
+                            color = if (attachedScriptCount > 0 || ephemeralDiskBytes > 0L) RadiantGold else ElectricCyan.copy(alpha = 0.55f),
+                            shape = RoundedCornerShape(12.dp)
                         )
+                        .clickable { showPacksToolsSheet = true }
+                        .padding(horizontal = 10.dp, vertical = 8.dp)
+                        .testTag("packs_and_tools_button")
+                ) {
+                    Box {
+                        Icon(
+                            imageVector = Icons.Default.Tune,
+                            contentDescription = "Packs and Tools",
+                            tint = if (attachedScriptCount > 0) RadiantGold else ElectricCyan,
+                            modifier = Modifier.size(17.dp)
+                        )
+                        if (attachedScriptCount > 0 || ephemeralDiskBytes > 0L) {
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .size(7.dp)
+                                    .background(RadiantGold, CircleShape)
+                            )
+                        }
                     }
+                    Text(
+                        text = "Packs & Tools",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White,
+                        maxLines = 1
+                    )
                 }
-                Text(
-                    text = "Packs & Tools",
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = Color.White,
-                    maxLines = 1
-                )
+
+                IconButton(
+                    onClick = onAccountAction,
+                    modifier = Modifier
+                        .size(48.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(LobbySurface)
+                        .border(
+                            width = 1.1.dp,
+                            color = if (isOfflineMode) RadiantGold.copy(alpha = 0.65f) else Color(0xFF2B3B58),
+                            shape = RoundedCornerShape(12.dp)
+                        )
+                        .testTag("sign_out_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.Logout,
+                        contentDescription = if (isOfflineMode) {
+                            "Exit Offline Mode & Sign In"
+                        } else {
+                            stringResource(id = R.string.sign_out)
+                        },
+                        tint = if (isOfflineMode) RadiantGold else Color(0xFFCBD5E1),
+                        modifier = Modifier.size(19.dp)
+                    )
+                }
             }
         }
 
@@ -336,7 +380,7 @@ private fun GameSelectionLobbyContent(
         } ?: federatedCardPacks.firstOrNull()
     }
 
-    // Pre-resolve GameClientSkin once per blueprint for silky-smooth scrolling and filtering
+    // Pre-resolve ClientRuleManifest & GameClientSkin once per blueprint for silky-smooth scrolling and filtering
     val blueprintSkins = remember(catalogBlueprints) {
         catalogBlueprints.map { bp ->
             val manifest = ClientRuleManifestResolver.resolveManifest(
@@ -349,13 +393,13 @@ private fun GameSelectionLobbyContent(
                 displayName = bp.name,
                 manifest = manifest
             )
-            bp to skin
+            Triple(bp, manifest, skin)
         }
     }
 
     val filteredGames = remember(blueprintSkins, selectedArchetype, searchQuery) {
         val q = searchQuery.trim().lowercase()
-        blueprintSkins.filter { (bp, skin) ->
+        blueprintSkins.filter { (bp, _, skin) ->
             val matchesArchetype = selectedArchetype == null || skin.style == selectedArchetype
             val matchesQuery = q.isEmpty() ||
                 bp.name.lowercase().contains(q) ||
@@ -505,13 +549,14 @@ private fun GameSelectionLobbyContent(
             // 4. 2-Column Box-Art Game Card Grid
             items(
                 items = filteredGames,
-                key = { (bp, _) -> bp.id }
-            ) { (blueprint, skin) ->
+                key = { (bp, _, _) -> bp.id }
+            ) { (blueprint, manifest, skin) ->
                 val matchingPack = federatedCardPacks.firstOrNull {
                     it.targetClientId.equals(blueprint.id, ignoreCase = true)
                 }
                 BoxArtGameCard(
                     blueprint = blueprint,
+                    manifest = manifest,
                     skin = skin,
                     onPlay = { onLaunchClientBlueprint(blueprint, matchingPack) }
                 )
@@ -674,15 +719,18 @@ private fun FeaturedDuelArenaHeroBanner(
 @Composable
 private fun BoxArtGameCard(
     blueprint: CatalogBlueprint,
+    manifest: ClientRuleManifest,
     skin: GameClientSkin,
     onPlay: () -> Unit
 ) {
     val cardShape = RoundedCornerShape(16.dp)
+    val needsArcaneCrop = skin.coverArtRes == R.drawable.img_card_arcane
+    val (modeTagIcon, modeTagLabel) = resolveBoxArtModeTag(blueprint, manifest, skin)
 
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .height(178.dp)
+            .height(186.dp)
             .drawBehind {
                 val spread = 2.5.dp.toPx()
                 drawRoundRect(
@@ -697,13 +745,30 @@ private fun BoxArtGameCard(
             .clickable(onClick = onPlay)
             .testTag("launcher_client_tile_${blueprint.id}")
     ) {
-        // Box-art cover illustration
-        Image(
-            painter = painterResource(id = skin.coverArtRes),
-            contentDescription = "${blueprint.name} cover art",
-            contentScale = ContentScale.Crop,
-            modifier = Modifier.fillMaxSize()
-        )
+        // Box-art cover illustration (scale img_card_arcane by 1.28f so no baked-in text shows)
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .clipToBounds()
+        ) {
+            Image(
+                painter = painterResource(id = skin.coverArtRes),
+                contentDescription = "${blueprint.name} cover art",
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .then(
+                        if (needsArcaneCrop) {
+                            Modifier.graphicsLayer {
+                                scaleX = 1.28f
+                                scaleY = 1.28f
+                            }
+                        } else {
+                            Modifier
+                        }
+                    )
+            )
+        }
 
         // Rich darkened cover vignette tinted by archetype palette
         Box(
@@ -712,10 +777,30 @@ private fun BoxArtGameCard(
                 .background(
                     Brush.verticalGradient(
                         colorStops = arrayOf(
-                            0.0f to skin.boardTopColor.copy(alpha = 0.38f),
-                            0.46f to skin.boardBottomColor.copy(alpha = 0.62f),
-                            1.0f to Color(0xFF050811).copy(alpha = 0.95f)
+                            0.0f to skin.boardTopColor.copy(alpha = 0.36f),
+                            0.44f to skin.boardBottomColor.copy(alpha = 0.60f),
+                            1.0f to Color(0xFF050811).copy(alpha = 0.96f)
                         )
+                    )
+                )
+        )
+
+        // Subtle collectible diagonal foil highlight sheen
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.linearGradient(
+                        colorStops = arrayOf(
+                            0.0f to Color.Transparent,
+                            0.28f to Color.White.copy(alpha = 0.03f),
+                            0.42f to Color.White.copy(alpha = 0.14f),
+                            0.50f to skin.primaryAccent.copy(alpha = 0.12f),
+                            0.60f to Color.Transparent,
+                            1.0f to Color.Transparent
+                        ),
+                        start = Offset(0f, 0f),
+                        end = Offset(460f, 520f)
                     )
                 )
         )
@@ -726,11 +811,11 @@ private fun BoxArtGameCard(
                 .padding(10.dp),
             verticalArrangement = Arrangement.SpaceBetween
         ) {
-            // Crisp Style Badge (DUEL ARENA, PLANAR TABLE, HERO ARENA, STADIUM MAT, etc.)
+            // Top Crisp Style Badge (DUEL ARENA, PLANAR TABLE, HERO ARENA, STADIUM MAT, etc.)
             Box(
                 modifier = Modifier
                     .clip(RoundedCornerShape(7.dp))
-                    .background(skin.boardTopColor.copy(alpha = 0.82f))
+                    .background(skin.boardTopColor.copy(alpha = 0.84f))
                     .border(1.dp, skin.primaryAccent.copy(alpha = 0.85f), RoundedCornerShape(7.dp))
                     .padding(horizontal = 7.dp, vertical = 3.dp)
             ) {
@@ -744,8 +829,8 @@ private fun BoxArtGameCard(
                 )
             }
 
-            // Bottom Game Title + Clean PLAY Pill
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            // Bottom Game Title + Bottom-Left Collectible Game-Type Tag + Clean PLAY Pill
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(
                     text = blueprint.name,
                     style = MaterialTheme.typography.titleSmall,
@@ -753,8 +838,35 @@ private fun BoxArtGameCard(
                     color = Color.White,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
-                    lineHeight = 18.sp
+                    lineHeight = 17.sp
                 )
+
+                // Small bottom-left game-type icon/tag
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(Color(0xFF060B14).copy(alpha = 0.78f))
+                        .border(0.8.dp, skin.secondaryAccent.copy(alpha = 0.45f), RoundedCornerShape(6.dp))
+                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                ) {
+                    Icon(
+                        imageVector = modeTagIcon,
+                        contentDescription = null,
+                        tint = skin.secondaryAccent,
+                        modifier = Modifier.size(11.dp)
+                    )
+                    Text(
+                        text = modeTagLabel,
+                        fontSize = 8.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        fontFamily = FontFamily.Monospace,
+                        color = Color(0xFFE2E8F0),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
 
                 Row(
                     modifier = Modifier
@@ -791,6 +903,34 @@ private fun BoxArtGameCard(
                     )
                 }
             }
+        }
+    }
+}
+
+private fun resolveBoxArtModeTag(
+    blueprint: CatalogBlueprint,
+    manifest: ClientRuleManifest,
+    skin: GameClientSkin
+): Pair<ImageVector, String> {
+    if (blueprint.id.equals("ULTIMATE_TCG_WIP", ignoreCase = true) ||
+        blueprint.category.equals("FLAGSHIP_CUSTOM", ignoreCase = true)
+    ) {
+        return Icons.Default.ViewInAr to "2D • 2.5D • 3D"
+    }
+    return when (manifest.boardMode) {
+        ClientBoardMode.TRIPLE_TRIAD_3X3,
+        ClientBoardMode.TACTICAL_TERRAIN_5X5 -> Icons.Default.GridOn to "Tactical Grid"
+        ClientBoardMode.THREE_LOCATIONS_LANE -> Icons.Default.Layers to "3-Lane Arena"
+        ClientBoardMode.FOUR_LANE_SCALES -> Icons.Default.Layers to "4-Lane Scales"
+        ClientBoardMode.GWENT_THREE_ROWS -> Icons.Default.Layers to "3-Row Rounds"
+        ClientBoardMode.ROGUELIKE_INTENT_STAGE -> Icons.Default.Shield to "Spire Deckbuilder"
+        ClientBoardMode.STANDARD_ROWS -> when (skin.style) {
+            GameClientStyle.PLANAR_TABLETOP -> Icons.Default.AutoAwesome to "Mana & Stack"
+            GameClientStyle.HERO_TAVERN_BOARD -> Icons.Default.Bolt to "Hero Battler"
+            GameClientStyle.STADIUM_ENERGY_MAT -> Icons.Default.Bolt to "Energy & Prizes"
+            GameClientStyle.TACTICAL_LANE_STAGE -> Icons.Default.GridOn to "Tactical Grid"
+            GameClientStyle.SPIRE_ROGUELIKE_STAGE -> Icons.Default.Shield to "Spire Deckbuilder"
+            GameClientStyle.CYBER_DUEL_DISK -> Icons.Default.ViewInAr to "2D • 2.5D • 3D"
         }
     }
 }
