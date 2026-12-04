@@ -1,11 +1,14 @@
 package com.example.ui.screens
 
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -13,34 +16,43 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.AttachFile
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.FolderZip
-import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Hub
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Storage
-import androidx.compose.material.icons.filled.ViewInAr
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -51,44 +63,52 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.example.R
 import com.example.data.FederatedCardPack
 import com.example.data.LocalHandshakeStatus
 import com.example.engine.CatalogBlueprint
-import com.example.engine.ClientRenderSpaceMode
+import com.example.engine.ClientRuleManifestResolver
 import com.example.engine.ComboClientSpec
-import com.example.engine.EphemeralClientSessionManager
+import com.example.ui.components.GameClientSkin
+import com.example.ui.components.GameClientSkinResolver
+import com.example.ui.components.TcgVisualArchetype
 import com.example.ui.components.formatEphemeralBytes
+import com.example.ui.components.resolveGameClientSkin
 import com.example.ui.theme.ElectricCyan
 import com.example.ui.theme.EmeraldReady
+import com.example.ui.theme.ObsidianCard
+import com.example.ui.theme.ObsidianSurface
 import com.example.ui.theme.RadiantGold
 import com.example.ui.theme.rememberChamferedDuelShape
 
-private val LauncherBg = Color(0xFF0A0E17)
-private val LauncherSurface = Color(0xFF121826)
-private val LauncherMagenta = Color(0xFFE040FB)
-
-enum class LauncherFilterCategory(val label: String) {
-    ALL("All"),
-    PHYSICAL("Physical TCGs"),
-    DIGITAL("Digital TCGs"),
-    VIDEO_GAME("Video Game Variants"),
-    COMBOS("Combos")
-}
+private val LobbyBg = Color(0xFF070B14)
+private val LobbySurface = Color(0xFF111827)
+private val LobbyMagenta = Color(0xFFE040FB)
 
 /**
- * Lean 3-Tab Universal TCG Client Launcher:
- * - Tab 0: `Clients` (Flagship Unique TCG 3D/2.5D/2D hero + Mount .mpvtcg/.zip + 160+ client directory)
- * - Tab 1: `Combo Launcher` (5 Featured 1-Tap Hybrid Combos + Custom Combo Builder)
- * - Tab 2: `Local Bridge & Packs` (Pure Local-Files-Only Handshake + SAF import/export)
+ * True TCG Game Selection Lobby:
+ * - Sleek Top Bar with App Title + "Packs & Tools" icon button opening a clean ModalBottomSheet
+ * - Cinematic Featured Duel Arena hero banner (img_hero_nexus) with glowing QUICK PLAY button
+ * - Compact search bar + horizontal Game Style Filter Pills matching [TcgVisualArchetype]
+ * - 2-column Box-Art Game Card Grid where every game looks like a real game cover
+ * - Tapping any game card launches straight into that game's morphed full-screen TCG client
  */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ClientLauncherScreen(
     catalogBlueprints: List<CatalogBlueprint>,
@@ -118,72 +138,132 @@ fun ClientLauncherScreen(
     onOpenOptionalCloudSync: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
-    var activeLauncherTab by rememberSaveable { mutableIntStateOf(0) }
-    val tabLabels = listOf("Clients", "Combo Launcher", "Local Bridge & Packs")
+    // 0 = Main TCG Game Lobby, 1 = Combo Launcher, 2 = Local Bridge & Packs
+    var activeLobbyMode by rememberSaveable { mutableIntStateOf(0) }
+    var showPacksToolsSheet by remember { mutableStateOf(false) }
 
     Column(
         modifier = modifier
             .fillMaxSize()
-            .background(LauncherBg)
+            .background(LobbyBg)
             .testTag("client_launcher_screen")
     ) {
-        // Clean 3-Tab Segmented Shell Bar
+        // 1. Sleek Top Lobby Bar (App Title + Compact "Packs & Tools" Icon Button)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 8.dp)
-                .clip(RoundedCornerShape(12.dp))
-                .background(LauncherSurface)
-                .border(1.dp, ElectricCyan.copy(alpha = 0.3f), RoundedCornerShape(12.dp))
-                .padding(4.dp),
-            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                .background(
+                    Brush.horizontalGradient(
+                        listOf(Color(0xFF0C1322), Color(0xFF10192E), Color(0xFF0C1322))
+                    )
+                )
+                .border(0.8.dp, ElectricCyan.copy(alpha = 0.22f))
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            tabLabels.forEachIndexed { idx, label ->
-                val selected = activeLauncherTab == idx
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(40.dp)
-                        .clip(RoundedCornerShape(9.dp))
-                        .background(if (selected) ElectricCyan.copy(alpha = 0.22f) else Color.Transparent)
-                        .border(
-                            width = if (selected) 1.dp else 0.dp,
-                            color = if (selected) ElectricCyan else Color.Transparent,
-                            shape = RoundedCornerShape(9.dp)
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.weight(1f)
+            ) {
+                if (activeLobbyMode != 0) {
+                    IconButton(
+                        onClick = { activeLobbyMode = 0 },
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("lobby_back_to_games_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = "Back to Game Lobby",
+                            tint = ElectricCyan
                         )
-                        .clickable { activeLauncherTab = idx }
-                        .testTag("launcher_subtab_$idx"),
-                    contentAlignment = Alignment.Center
-                ) {
+                    }
+                }
+                Column {
                     Text(
-                        text = label,
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.SemiBold,
-                        color = if (selected) ElectricCyan else Color(0xFF94A3B8),
+                        text = when (activeLobbyMode) {
+                            1 -> "Hybrid Combo Arena"
+                            2 -> "Local Bridge & Packs"
+                            else -> stringResource(id = R.string.app_name)
+                        },
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = Color.White,
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier.padding(horizontal = 4.dp)
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = when (activeLobbyMode) {
+                            1 -> "Mix mechanics from two TCG worlds"
+                            2 -> "Offline packs & handshake files"
+                            else -> "TCG Game Selection Lobby • ${catalogBlueprints.size} Games"
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = ElectricCyan,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }
+
+            // Compact "Packs & Tools" button (48dp height touch target)
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(LobbySurface)
+                    .border(
+                        width = 1.1.dp,
+                        color = if (attachedScriptCount > 0 || ephemeralDiskBytes > 0L) RadiantGold else ElectricCyan.copy(alpha = 0.55f),
+                        shape = RoundedCornerShape(12.dp)
+                    )
+                    .clickable { showPacksToolsSheet = true }
+                    .padding(horizontal = 12.dp, vertical = 8.dp)
+                    .testTag("packs_and_tools_button")
+            ) {
+                Box {
+                    Icon(
+                        imageVector = Icons.Default.Tune,
+                        contentDescription = "Packs and Tools",
+                        tint = if (attachedScriptCount > 0) RadiantGold else ElectricCyan,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    if (attachedScriptCount > 0 || ephemeralDiskBytes > 0L) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .size(7.dp)
+                                .background(RadiantGold, CircleShape)
+                        )
+                    }
+                }
+                Text(
+                    text = "Packs & Tools",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = Color.White,
+                    maxLines = 1
+                )
+            }
         }
 
-        when (activeLauncherTab) {
-            0 -> ClientsDirectoryTabContent(
+        // Main Content Area
+        when (activeLobbyMode) {
+            0 -> GameSelectionLobbyContent(
                 catalogBlueprints = catalogBlueprints,
                 federatedCardPacks = federatedCardPacks,
-                ephemeralDiskBytes = ephemeralDiskBytes,
-                attachedScriptCount = attachedScriptCount,
-                onAttachLocalPackOrScripts = onAttachLocalPackOrScripts,
-                onClearAttachedScripts = onClearAttachedScripts,
-                onMountExternalZipPackSaf = onMountExternalZipPackSaf,
                 onLaunchUniqueTcg = onLaunchUniqueTcg,
                 onLaunchClientBlueprint = onLaunchClientBlueprint
             )
+
             1 -> ComboLauncherTabContent(
                 onLaunchCombo = onLaunchComboClient
             )
+
             else -> LocalBridgeAndPacksTabContent(
                 localHandshakeStatus = localHandshakeStatus,
                 trackedCardStatCount = trackedCardStatCount,
@@ -196,21 +276,51 @@ fun ClientLauncherScreen(
             )
         }
     }
+
+    // Packs & Tools Modal Bottom Sheet (mounts .mpvtcg/.zip packs, attaches scripts, views temp cache)
+    if (showPacksToolsSheet) {
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(
+            onDismissRequest = { showPacksToolsSheet = false },
+            sheetState = sheetState,
+            containerColor = ObsidianSurface,
+            contentColor = Color.White,
+            modifier = Modifier.testTag("packs_and_tools_sheet")
+        ) {
+            PacksAndToolsSheetContent(
+                ephemeralDiskBytes = ephemeralDiskBytes,
+                attachedScriptCount = attachedScriptCount,
+                onMountExternalZipPackSaf = {
+                    showPacksToolsSheet = false
+                    onMountExternalZipPackSaf()
+                },
+                onAttachLocalPackOrScripts = {
+                    showPacksToolsSheet = false
+                    onAttachLocalPackOrScripts()
+                },
+                onClearAttachedScripts = onClearAttachedScripts,
+                onOpenComboArena = {
+                    showPacksToolsSheet = false
+                    activeLobbyMode = 1
+                },
+                onOpenLocalBridge = {
+                    showPacksToolsSheet = false
+                    activeLobbyMode = 2
+                }
+            )
+        }
+    }
 }
 
 @Composable
-private fun ClientsDirectoryTabContent(
+private fun GameSelectionLobbyContent(
     catalogBlueprints: List<CatalogBlueprint>,
     federatedCardPacks: List<FederatedCardPack>,
-    ephemeralDiskBytes: Long,
-    attachedScriptCount: Int,
-    onAttachLocalPackOrScripts: () -> Unit,
-    onClearAttachedScripts: () -> Unit,
-    onMountExternalZipPackSaf: () -> Unit,
     onLaunchUniqueTcg: (CatalogBlueprint?, FederatedCardPack?) -> Unit,
     onLaunchClientBlueprint: (CatalogBlueprint, FederatedCardPack?) -> Unit
 ) {
-    var selectedFilter by rememberSaveable { mutableStateOf(LauncherFilterCategory.ALL) }
+    // null represents "All"
+    var selectedArchetype by rememberSaveable { mutableStateOf<TcgVisualArchetype?>(null) }
     var searchQuery by rememberSaveable { mutableStateOf("") }
 
     val uniqueBlueprint = remember(catalogBlueprints) {
@@ -220,476 +330,685 @@ private fun ClientsDirectoryTabContent(
         }
     }
 
-    val filteredBlueprints = remember(catalogBlueprints, selectedFilter, searchQuery) {
-        val q = searchQuery.trim().lowercase()
-        catalogBlueprints.filter { bp ->
-            val matchesCategory = when (selectedFilter) {
-                LauncherFilterCategory.ALL -> true
-                LauncherFilterCategory.PHYSICAL -> bp.category in setOf(
-                    "ACTIVE_PHYSICAL", "DEFUNCT_PHYSICAL", "NICHE_LCG", "LOCKED_GITHUB_CLIENT"
-                )
-                LauncherFilterCategory.DIGITAL -> bp.category in setOf(
-                    "ACTIVE_DIGITAL", "DEFUNCT_DIGITAL", "CUSTOM_CLONE"
-                )
-                LauncherFilterCategory.VIDEO_GAME -> bp.category in setOf(
-                    "TCG_VIDEO_GAME", "MINI_GAME"
-                )
-                LauncherFilterCategory.COMBOS -> bp.category in setOf(
-                    "AI_COMBO", "USER_HYBRID", "NOTEBOOK_FORMAT", "FLAGSHIP_CUSTOM"
-                )
-            }
-            val matchesQuery = q.isEmpty() ||
-                bp.name.lowercase().contains(q) ||
-                bp.id.lowercase().contains(q) ||
-                bp.summary.lowercase().contains(q)
-            matchesCategory && matchesQuery
+    val featuredPack = remember(federatedCardPacks) {
+        federatedCardPacks.firstOrNull {
+            it.targetClientId.equals("ULTIMATE_TCG_WIP", ignoreCase = true)
+        } ?: federatedCardPacks.firstOrNull()
+    }
+
+    // Pre-resolve GameClientSkin once per blueprint for silky-smooth scrolling and filtering
+    val blueprintSkins = remember(catalogBlueprints) {
+        catalogBlueprints.map { bp ->
+            val manifest = ClientRuleManifestResolver.resolveManifest(
+                clientId = bp.id,
+                clientName = bp.name,
+                blueprint = bp
+            )
+            val skin = resolveGameClientSkin(
+                clientId = bp.id,
+                displayName = bp.name,
+                manifest = manifest
+            )
+            bp to skin
         }
     }
 
-    LazyColumn(
+    val filteredGames = remember(blueprintSkins, selectedArchetype, searchQuery) {
+        val q = searchQuery.trim().lowercase()
+        blueprintSkins.filter { (bp, skin) ->
+            val matchesArchetype = selectedArchetype == null || skin.style == selectedArchetype
+            val matchesQuery = q.isEmpty() ||
+                bp.name.lowercase().contains(q) ||
+                skin.styleBadgeLabel.lowercase().contains(q) ||
+                skin.style.filterLabel.lowercase().contains(q)
+            matchesArchetype && matchesQuery
+        }
+    }
+
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val columnCount = if (maxWidth >= 600.dp) 3 else 2
+
+        LazyVerticalGrid(
+            columns = GridCells.Fixed(columnCount),
+            modifier = Modifier
+                .fillMaxSize()
+                .background(LobbyBg),
+            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            // 2. Cinematic Featured Duel Arena Hero Banner
+            item(
+                key = "featured_duel_arena_banner",
+                span = { GridItemSpan(columnCount) }
+            ) {
+                FeaturedDuelArenaHeroBanner(
+                    onQuickPlay = { onLaunchUniqueTcg(uniqueBlueprint, featuredPack) }
+                )
+            }
+
+            // 3. Compact Search Bar + Horizontal Game Style Filter Pills
+            item(
+                key = "lobby_search_and_style_filters",
+                span = { GridItemSpan(columnCount) }
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(
+                        value = searchQuery,
+                        onValueChange = { searchQuery = it },
+                        placeholder = {
+                            Text(
+                                text = "Search games (Yu-Gi-Oh!, Magic, Hearthstone, Pokémon...)",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = Color(0xFF94A3B8),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Default.Search,
+                                contentDescription = "Search Games",
+                                tint = ElectricCyan
+                            )
+                        },
+                        trailingIcon = {
+                            if (searchQuery.isNotEmpty()) {
+                                IconButton(onClick = { searchQuery = "" }) {
+                                    Icon(
+                                        imageVector = Icons.Default.Close,
+                                        contentDescription = "Clear Search",
+                                        tint = Color(0xFFCBD5E1)
+                                    )
+                                }
+                            }
+                        },
+                        singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = ElectricCyan,
+                            unfocusedBorderColor = Color(0xFF23314A),
+                            focusedContainerColor = LobbySurface,
+                            unfocusedContainerColor = LobbySurface,
+                            focusedTextColor = Color.White,
+                            unfocusedTextColor = Color.White
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("launcher_search_input")
+                    )
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        val allSelected = selectedArchetype == null
+                        FilterChip(
+                            selected = allSelected,
+                            onClick = { selectedArchetype = null },
+                            label = {
+                                Text(
+                                    text = "All",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = if (allSelected) FontWeight.ExtraBold else FontWeight.Medium
+                                )
+                            },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = ElectricCyan.copy(alpha = 0.24f),
+                                selectedLabelColor = ElectricCyan,
+                                containerColor = LobbySurface,
+                                labelColor = Color(0xFFCBD5E1)
+                            ),
+                            border = FilterChipDefaults.filterChipBorder(
+                                enabled = true,
+                                selected = allSelected,
+                                borderColor = Color(0xFF23314A),
+                                selectedBorderColor = ElectricCyan
+                            ),
+                            modifier = Modifier.testTag("launcher_filter_all")
+                        )
+
+                        TcgVisualArchetype.entries.forEach { archetype ->
+                            val isSelected = selectedArchetype == archetype
+                            val pillAccent = GameClientSkinResolver.skinForStyle(archetype).primaryAccent
+                            FilterChip(
+                                selected = isSelected,
+                                onClick = { selectedArchetype = archetype },
+                                label = {
+                                    Text(
+                                        text = archetype.filterLabel,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = if (isSelected) FontWeight.ExtraBold else FontWeight.Medium
+                                    )
+                                },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = pillAccent.copy(alpha = 0.24f),
+                                    selectedLabelColor = pillAccent,
+                                    containerColor = LobbySurface,
+                                    labelColor = Color(0xFFCBD5E1)
+                                ),
+                                border = FilterChipDefaults.filterChipBorder(
+                                    enabled = true,
+                                    selected = isSelected,
+                                    borderColor = Color(0xFF23314A),
+                                    selectedBorderColor = pillAccent
+                                ),
+                                modifier = Modifier.testTag("launcher_filter_${archetype.name.lowercase()}")
+                            )
+                        }
+                    }
+                }
+            }
+
+            // 4. 2-Column Box-Art Game Card Grid
+            items(
+                items = filteredGames,
+                key = { (bp, _) -> bp.id }
+            ) { (blueprint, skin) ->
+                val matchingPack = federatedCardPacks.firstOrNull {
+                    it.targetClientId.equals(blueprint.id, ignoreCase = true)
+                }
+                BoxArtGameCard(
+                    blueprint = blueprint,
+                    skin = skin,
+                    onPlay = { onLaunchClientBlueprint(blueprint, matchingPack) }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun FeaturedDuelArenaHeroBanner(
+    onQuickPlay: () -> Unit
+) {
+    val heroShape = rememberChamferedDuelShape(14.dp)
+
+    Box(
         modifier = Modifier
-            .fillMaxSize()
-            .background(LauncherBg),
-        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+            .fillMaxWidth()
+            .height(194.dp)
+            .clip(heroShape)
+            .border(1.8.dp, ElectricCyan.copy(alpha = 0.85f), heroShape)
+            .clickable(onClick = onQuickPlay)
+            .testTag("unique_tcg_hero_card")
     ) {
-        // 1. Ephemeral Storage Pill
-        item(key = "ephemeral_cache_pill") {
-            val isClean = ephemeralDiskBytes == 0L
+        // Hero Nexus artwork backdrop
+        Image(
+            painter = painterResource(id = R.drawable.img_hero_nexus),
+            contentDescription = "Featured Duel Arena",
+            contentScale = ContentScale.Crop,
+            modifier = Modifier.fillMaxSize()
+        )
+
+        // Cinematic dark gradient vignette
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        colorStops = arrayOf(
+                            0.0f to Color(0xFF050914).copy(alpha = 0.35f),
+                            0.45f to Color(0xFF060C1B).copy(alpha = 0.62f),
+                            1.0f to Color(0xFF050812).copy(alpha = 0.94f)
+                        )
+                    )
+                )
+        )
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.horizontalGradient(
+                        listOf(
+                            Color(0xFF050914).copy(alpha = 0.82f),
+                            Color.Transparent
+                        )
+                    )
+                )
+        )
+
+        // Banner Content
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(16.dp),
+            verticalArrangement = Arrangement.SpaceBetween
+        ) {
+            // Top Featured Pill
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(RadiantGold.copy(alpha = 0.22f))
+                    .border(1.dp, RadiantGold.copy(alpha = 0.85f), RoundedCornerShape(8.dp))
+                    .padding(horizontal = 10.dp, vertical = 4.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Default.AutoAwesome,
+                    contentDescription = null,
+                    tint = RadiantGold,
+                    modifier = Modifier.size(13.dp)
+                )
+                Text(
+                    text = "FEATURED DUEL ARENA",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = RadiantGold,
+                    fontWeight = FontWeight.Black,
+                    letterSpacing = 0.8.sp
+                )
+            }
+
+            // Bottom Title + Glowing QUICK PLAY CTA
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.Bottom
+            ) {
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(end = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(3.dp)
+                ) {
+                    Text(
+                        text = "Nexus Duel Arena",
+                        style = MaterialTheme.typography.headlineSmall,
+                        fontWeight = FontWeight.Black,
+                        color = Color.White,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = "Instant 3D, 2.5D & Playmat Duels",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = ElectricCyan,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                Button(
+                    onClick = onQuickPlay,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = ElectricCyan,
+                        contentColor = Color(0xFF040914)
+                    ),
+                    shape = RoundedCornerShape(12.dp),
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+                    modifier = Modifier
+                        .height(48.dp)
+                        .drawBehind {
+                            val spread = 4.dp.toPx()
+                            drawRoundRect(
+                                color = ElectricCyan.copy(alpha = 0.35f),
+                                topLeft = Offset(-spread, -spread),
+                                size = Size(size.width + spread * 2f, size.height + spread * 2f),
+                                cornerRadius = CornerRadius(14.dp.toPx(), 14.dp.toPx())
+                            )
+                        }
+                        .testTag("launch_unique_tcg_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.PlayArrow,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    Text(
+                        text = "QUICK PLAY",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Black,
+                        maxLines = 1
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun BoxArtGameCard(
+    blueprint: CatalogBlueprint,
+    skin: GameClientSkin,
+    onPlay: () -> Unit
+) {
+    val cardShape = RoundedCornerShape(16.dp)
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(178.dp)
+            .drawBehind {
+                val spread = 2.5.dp.toPx()
+                drawRoundRect(
+                    color = skin.primaryAccent.copy(alpha = 0.22f),
+                    topLeft = Offset(-spread, -spread),
+                    size = Size(size.width + spread * 2f, size.height + spread * 2f),
+                    cornerRadius = CornerRadius(18.dp.toPx(), 18.dp.toPx())
+                )
+            }
+            .clip(cardShape)
+            .border(1.5.dp, skin.primaryAccent.copy(alpha = 0.80f), cardShape)
+            .clickable(onClick = onPlay)
+            .testTag("launcher_client_tile_${blueprint.id}")
+    ) {
+        // Box-art cover illustration
+        Image(
+            painter = painterResource(id = skin.coverArtRes),
+            contentDescription = "${blueprint.name} cover art",
+            contentScale = ContentScale.Crop,
+            modifier = Modifier.fillMaxSize()
+        )
+
+        // Rich darkened cover vignette tinted by archetype palette
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        colorStops = arrayOf(
+                            0.0f to skin.boardTopColor.copy(alpha = 0.38f),
+                            0.46f to skin.boardBottomColor.copy(alpha = 0.62f),
+                            1.0f to Color(0xFF050811).copy(alpha = 0.95f)
+                        )
+                    )
+                )
+        )
+
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(10.dp),
+            verticalArrangement = Arrangement.SpaceBetween
+        ) {
+            // Crisp Style Badge (DUEL ARENA, PLANAR TABLE, HERO ARENA, STADIUM MAT, etc.)
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(7.dp))
+                    .background(skin.boardTopColor.copy(alpha = 0.82f))
+                    .border(1.dp, skin.primaryAccent.copy(alpha = 0.85f), RoundedCornerShape(7.dp))
+                    .padding(horizontal = 7.dp, vertical = 3.dp)
+            ) {
+                Text(
+                    text = skin.styleBadgeLabel,
+                    fontSize = 9.sp,
+                    fontWeight = FontWeight.Black,
+                    color = skin.primaryAccent,
+                    letterSpacing = 0.6.sp,
+                    maxLines = 1
+                )
+            }
+
+            // Bottom Game Title + Clean PLAY Pill
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = blueprint.name,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = Color.White,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    lineHeight = 18.sp
+                )
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(34.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(
+                            Brush.horizontalGradient(
+                                listOf(
+                                    skin.primaryAccent,
+                                    skin.secondaryAccent
+                                )
+                            )
+                        )
+                        .clickable(onClick = onPlay)
+                        .padding(horizontal = 10.dp)
+                        .testTag("launch_client_button_${blueprint.id}"),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.PlayArrow,
+                        contentDescription = null,
+                        tint = Color(0xFF060A12),
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(Modifier.width(3.dp))
+                    Text(
+                        text = "PLAY",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Black,
+                        color = Color(0xFF060A12),
+                        letterSpacing = 0.6.sp
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PacksAndToolsSheetContent(
+    ephemeralDiskBytes: Long,
+    attachedScriptCount: Int,
+    onMountExternalZipPackSaf: () -> Unit,
+    onAttachLocalPackOrScripts: () -> Unit,
+    onClearAttachedScripts: () -> Unit,
+    onOpenComboArena: () -> Unit,
+    onOpenLocalBridge: () -> Unit
+) {
+    val isClean = ephemeralDiskBytes == 0L
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 20.dp)
+            .padding(bottom = 28.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        Text(
+            text = "Packs & Session Tools",
+            style = MaterialTheme.typography.titleLarge,
+            fontWeight = FontWeight.ExtraBold,
+            color = Color.White
+        )
+
+        // Ephemeral Temp Cache Status Card
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("launcher_ephemeral_cache_pill"),
+            shape = RoundedCornerShape(12.dp),
+            color = ObsidianCard,
+            border = BorderStroke(
+                width = 1.dp,
+                color = if (isClean) EmeraldReady.copy(alpha = 0.6f) else RadiantGold.copy(alpha = 0.7f)
+            )
+        ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(LauncherSurface)
-                    .border(
-                        width = 1.dp,
-                        color = if (isClean) EmeraldReady.copy(alpha = 0.55f) else RadiantGold.copy(alpha = 0.65f),
-                        shape = RoundedCornerShape(12.dp)
-                    )
-                    .padding(horizontal = 12.dp, vertical = 9.dp)
-                    .testTag("launcher_ephemeral_cache_pill"),
+                    .padding(14.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.weight(1f)
                 ) {
                     Icon(
                         imageVector = Icons.Default.Storage,
                         contentDescription = "Ephemeral Cache Status",
                         tint = if (isClean) EmeraldReady else RadiantGold,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Text(
-                        text = if (isClean) {
-                            "Temp Cache: 0 KB (Clean)"
-                        } else {
-                            "Temp Cache: ${formatEphemeralBytes(ephemeralDiskBytes)} (Mounted)"
-                        },
-                        style = MaterialTheme.typography.labelMedium,
-                        fontFamily = FontFamily.Monospace,
-                        fontWeight = FontWeight.Bold,
-                        color = if (isClean) EmeraldReady else RadiantGold
-                    )
-                }
-                Text(
-                    text = "${catalogBlueprints.size} Clients Ready",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = ElectricCyan,
-                    fontWeight = FontWeight.SemiBold
-                )
-            }
-        }
-
-        // 2. Top Pinned Hero Card: UNIQUE TCG CLIENT (3D • 2.5D • 2D) + External .mpvtcg/.zip Mount
-        item(key = "unique_tcg_hero_card") {
-            val heroShape = rememberChamferedDuelShape(14.dp)
-            val matchingPack = federatedCardPacks.firstOrNull {
-                it.targetClientId.equals("ULTIMATE_TCG_WIP", ignoreCase = true)
-            } ?: federatedCardPacks.firstOrNull()
-
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(heroShape)
-                    .background(
-                        Brush.linearGradient(
-                            listOf(Color(0xFF131D36), Color(0xFF1A1230), LauncherSurface)
-                        )
-                    )
-                    .border(1.6.dp, ElectricCyan.copy(alpha = 0.8f), heroShape)
-                    .padding(16.dp)
-                    .testTag("unique_tcg_hero_card"),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.ViewInAr,
-                        contentDescription = "Unique TCG 3D Spatial Client",
-                        tint = ElectricCyan,
                         modifier = Modifier.size(20.dp)
                     )
-                    Text(
-                        text = "UNIQUE TCG (3D • 2.5D • 2D)",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.ExtraBold,
-                        color = Color.White
-                    )
-                }
-
-                Text(
-                    text = uniqueBlueprint?.summary
-                        ?: "Flagship multi-dimensional TCG client supporting live switching across 3D Spatial Arena, 2.5D Elevated Space, and 2D Playmat — with external .mpvtcg / .obj 3D mesh loading.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = Color(0xFFCBD5E1)
-                )
-
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    SpaceFeatureBadge("3D Arena + OBJ", LauncherMagenta)
-                    SpaceFeatureBadge("2.5D Space", ElectricCyan)
-                    SpaceFeatureBadge("2D Playmat", EmeraldReady)
-                    SpaceFeatureBadge("0 KB Idle", RadiantGold)
-                }
-
-                if (attachedScriptCount > 0) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(RadiantGold.copy(alpha = 0.14f))
-                            .border(1.dp, RadiantGold.copy(alpha = 0.6f), RoundedCornerShape(8.dp))
-                            .padding(horizontal = 10.dp, vertical = 6.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
+                    Column {
                         Text(
-                            text = "$attachedScriptCount local script(s) staged for next launch",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = RadiantGold,
-                            fontWeight = FontWeight.Bold
-                        )
-                        IconButton(
-                            onClick = onClearAttachedScripts,
-                            modifier = Modifier.size(24.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Close,
-                                contentDescription = "Clear staged scripts",
-                                tint = RadiantGold,
-                                modifier = Modifier.size(14.dp)
-                            )
-                        }
-                    }
-                }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Button(
-                        onClick = { onLaunchUniqueTcg(uniqueBlueprint, matchingPack) },
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = ElectricCyan,
-                            contentColor = LauncherBg
-                        ),
-                        shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(48.dp)
-                            .testTag("launch_unique_tcg_button")
-                    ) {
-                        Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text(
-                            text = "Launch Client",
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.ExtraBold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-
-                    OutlinedButton(
-                        onClick = onAttachLocalPackOrScripts,
-                        shape = RoundedCornerShape(10.dp),
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
-                        modifier = Modifier
-                            .height(48.dp)
-                            .testTag("attach_local_scripts_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.AttachFile,
-                            contentDescription = "Attach Local Scripts",
-                            tint = RadiantGold,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(Modifier.width(4.dp))
-                        Text(
-                            text = "+ Scripts",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = RadiantGold,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-                }
-
-                OutlinedButton(
-                    onClick = onMountExternalZipPackSaf,
-                    shape = RoundedCornerShape(10.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(48.dp)
-                        .testTag("mount_external_mpvtcg_zip_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.FolderZip,
-                        contentDescription = "Mount External .mpvtcg or .zip Pack",
-                        tint = LauncherMagenta,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(Modifier.width(6.dp))
-                    Text(
-                        text = "Mount .mpvtcg / .zip Pack (SAF)",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = LauncherMagenta,
-                        fontWeight = FontWeight.ExtraBold
-                    )
-                }
-            }
-        }
-
-        // 3. Search & Filter Controls
-        item(key = "directory_controls") {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(
-                    value = searchQuery,
-                    onValueChange = { searchQuery = it },
-                    placeholder = {
-                        Text(
-                            text = "Search 160+ TCG clients (EDOPro, Forge, Duelists of the Roses...)",
-                            style = MaterialTheme.typography.bodySmall
-                        )
-                    },
-                    leadingIcon = {
-                        Icon(Icons.Default.Search, contentDescription = "Search Clients", tint = ElectricCyan)
-                    },
-                    trailingIcon = {
-                        if (searchQuery.isNotEmpty()) {
-                            IconButton(onClick = { searchQuery = "" }) {
-                                Icon(Icons.Default.Close, contentDescription = "Clear Search")
-                            }
-                        }
-                    },
-                    singleLine = true,
-                    shape = RoundedCornerShape(12.dp),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = ElectricCyan,
-                        unfocusedBorderColor = Color(0xFF23314A),
-                        focusedContainerColor = LauncherSurface,
-                        unfocusedContainerColor = LauncherSurface
-                    ),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("launcher_search_input")
-                )
-
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    LauncherFilterCategory.entries.forEach { filter ->
-                        FilterChip(
-                            selected = selectedFilter == filter,
-                            onClick = { selectedFilter = filter },
-                            label = {
-                                Text(
-                                    text = filter.label,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = if (selectedFilter == filter) FontWeight.Bold else FontWeight.Normal
-                                )
+                            text = if (isClean) {
+                                "Temp Cache: 0 KB (Clean)"
+                            } else {
+                                "Temp Cache: ${formatEphemeralBytes(ephemeralDiskBytes)} (Mounted)"
                             },
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = ElectricCyan.copy(alpha = 0.22f),
-                                selectedLabelColor = ElectricCyan,
-                                containerColor = LauncherSurface,
-                                labelColor = Color(0xFF94A3B8)
-                            ),
-                            modifier = Modifier.testTag("launcher_filter_${filter.name.lowercase()}")
+                            style = MaterialTheme.typography.labelLarge,
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = FontWeight.Bold,
+                            color = if (isClean) EmeraldReady else RadiantGold
+                        )
+                        Text(
+                            text = "Sessions auto-purge temporary files when closed",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Color(0xFF94A3B8)
                         )
                     }
                 }
             }
         }
 
-        // 4. Lean Client Directory Tiles
-        items(filteredBlueprints, key = { it.id }) { blueprint ->
-            val supportedSpaces = EphemeralClientSessionManager.resolveSupportedRenderSpaces(
-                clientId = blueprint.id,
-                clientName = blueprint.name,
-                clientCategory = blueprint.category,
-                blueprint = blueprint
-            )
-            val scriptFormat = EphemeralClientSessionManager.resolveScriptFormat(
-                clientId = blueprint.id,
-                clientName = blueprint.name,
-                blueprint = blueprint
-            )
-            val matchingPack = federatedCardPacks.firstOrNull {
-                it.targetClientId.equals(blueprint.id, ignoreCase = true)
-            }
-
-            LauncherClientTile(
-                blueprint = blueprint,
-                supportedSpaces = supportedSpaces,
-                scriptExtension = scriptFormat.extension,
-                onLaunch = { onLaunchClientBlueprint(blueprint, matchingPack) }
-            )
-        }
-    }
-}
-
-@Composable
-private fun SpaceFeatureBadge(label: String, color: Color) {
-    Box(
-        modifier = Modifier
-            .clip(RoundedCornerShape(6.dp))
-            .background(color.copy(alpha = 0.14f))
-            .border(1.dp, color.copy(alpha = 0.55f), RoundedCornerShape(6.dp))
-            .padding(horizontal = 8.dp, vertical = 4.dp)
-    ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelSmall,
-            fontFamily = FontFamily.Monospace,
-            fontWeight = FontWeight.Bold,
-            color = color
-        )
-    }
-}
-
-@Composable
-private fun LauncherClientTile(
-    blueprint: CatalogBlueprint,
-    supportedSpaces: Set<ClientRenderSpaceMode>,
-    scriptExtension: String,
-    onLaunch: () -> Unit
-) {
-    val has3D = ClientRenderSpaceMode.ARENA_3D in supportedSpaces
-    val borderColor = when {
-        blueprint.id.equals("ULTIMATE_TCG_WIP", ignoreCase = true) -> ElectricCyan.copy(alpha = 0.7f)
-        has3D -> LauncherMagenta.copy(alpha = 0.45f)
-        blueprint.upstreamSourceLock -> EmeraldReady.copy(alpha = 0.4f)
-        else -> Color(0xFF1F2B42)
-    }
-
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
-            .background(LauncherSurface)
-            .border(1.dp, borderColor, RoundedCornerShape(12.dp))
-            .padding(12.dp)
-            .testTag("launcher_client_tile_${blueprint.id}"),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Column(
-            modifier = Modifier
-                .weight(1f)
-                .padding(end = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp)
-        ) {
+        // Staged Local Scripts indicator if any
+        if (attachedScriptCount > 0) {
             Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(RadiantGold.copy(alpha = 0.14f))
+                    .border(1.dp, RadiantGold.copy(alpha = 0.6f), RoundedCornerShape(10.dp))
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = blueprint.name,
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.Bold,
-                    color = Color.White,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f, fill = false)
+                    text = "$attachedScriptCount local script(s) staged for next launch",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = RadiantGold,
+                    fontWeight = FontWeight.Bold
                 )
-                if (blueprint.upstreamSourceLock) {
+                IconButton(
+                    onClick = onClearAttachedScripts,
+                    modifier = Modifier.size(36.dp)
+                ) {
                     Icon(
-                        imageVector = Icons.Default.Lock,
-                        contentDescription = "Upstream Source Locked",
-                        tint = EmeraldReady,
-                        modifier = Modifier.size(13.dp)
+                        imageVector = Icons.Default.Close,
+                        contentDescription = "Clear staged scripts",
+                        tint = RadiantGold,
+                        modifier = Modifier.size(18.dp)
                     )
                 }
-                if (has3D) {
-                    Icon(
-                        imageVector = Icons.Default.AutoAwesome,
-                        contentDescription = "Supports 3D Arena Space",
-                        tint = LauncherMagenta,
-                        modifier = Modifier.size(13.dp)
-                    )
-                }
-            }
-
-            Text(
-                text = blueprint.summary,
-                style = MaterialTheme.typography.bodySmall,
-                color = Color(0xFF94A3B8),
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis
-            )
-
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(
-                    text = supportedSpaces.joinToString(" • ") { it.label.substringBefore(" ") },
-                    style = MaterialTheme.typography.labelSmall,
-                    fontFamily = FontFamily.Monospace,
-                    color = if (has3D) LauncherMagenta else ElectricCyan
-                )
-                Text(
-                    text = "[$scriptExtension]",
-                    style = MaterialTheme.typography.labelSmall,
-                    fontFamily = FontFamily.Monospace,
-                    color = RadiantGold
-                )
             }
         }
 
+        // Mount .mpvtcg / .zip Pack Button
         Button(
-            onClick = onLaunch,
+            onClick = onMountExternalZipPackSaf,
             colors = ButtonDefaults.buttonColors(
-                containerColor = if (has3D) LauncherMagenta.copy(alpha = 0.22f) else ElectricCyan.copy(alpha = 0.18f),
-                contentColor = if (has3D) LauncherMagenta else ElectricCyan
+                containerColor = LobbyMagenta.copy(alpha = 0.22f),
+                contentColor = LobbyMagenta
             ),
-            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-            shape = RoundedCornerShape(10.dp),
+            shape = RoundedCornerShape(12.dp),
             modifier = Modifier
-                .height(48.dp)
-                .border(
-                    width = 1.dp,
-                    color = if (has3D) LauncherMagenta else ElectricCyan,
-                    shape = RoundedCornerShape(10.dp)
-                )
-                .testTag("launch_client_button_${blueprint.id}")
+                .fillMaxWidth()
+                .height(50.dp)
+                .border(1.2.dp, LobbyMagenta.copy(alpha = 0.8f), RoundedCornerShape(12.dp))
+                .testTag("mount_external_mpvtcg_zip_button")
         ) {
-            Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
-            Spacer(Modifier.width(2.dp))
+            Icon(
+                imageVector = Icons.Default.FolderZip,
+                contentDescription = "Mount External .mpvtcg or .zip Pack",
+                modifier = Modifier.size(20.dp)
+            )
+            Spacer(Modifier.width(8.dp))
             Text(
-                text = "Launch",
-                style = MaterialTheme.typography.labelMedium,
+                text = "Mount .mpvtcg / .zip Pack",
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.ExtraBold
+            )
+        }
+
+        // Attach Local Scripts Button
+        OutlinedButton(
+            onClick = onAttachLocalPackOrScripts,
+            shape = RoundedCornerShape(12.dp),
+            border = BorderStroke(1.2.dp, RadiantGold.copy(alpha = 0.75f)),
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(50.dp)
+                .testTag("attach_local_scripts_button")
+        ) {
+            Icon(
+                imageVector = Icons.Default.AttachFile,
+                contentDescription = "Add Local Scripts",
+                tint = RadiantGold,
+                modifier = Modifier.size(18.dp)
+            )
+            Spacer(Modifier.width(8.dp))
+            Text(
+                text = "Add Local Card Scripts",
+                style = MaterialTheme.typography.labelLarge,
+                color = RadiantGold,
                 fontWeight = FontWeight.Bold
             )
+        }
+
+        // Secondary Tools Row: Combo Arena & Local Bridge
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            OutlinedButton(
+                onClick = onOpenComboArena,
+                shape = RoundedCornerShape(12.dp),
+                border = BorderStroke(1.dp, ElectricCyan.copy(alpha = 0.65f)),
+                modifier = Modifier
+                    .weight(1f)
+                    .height(48.dp)
+                    .testTag("launcher_subtab_1")
+            ) {
+                Icon(
+                    imageVector = Icons.Default.AutoAwesome,
+                    contentDescription = null,
+                    tint = ElectricCyan,
+                    modifier = Modifier.size(16.dp)
+                )
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    text = "Combos",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = ElectricCyan,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+
+            OutlinedButton(
+                onClick = onOpenLocalBridge,
+                shape = RoundedCornerShape(12.dp),
+                border = BorderStroke(1.dp, EmeraldReady.copy(alpha = 0.65f)),
+                modifier = Modifier
+                    .weight(1f)
+                    .height(48.dp)
+                    .testTag("launcher_subtab_2")
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Hub,
+                    contentDescription = null,
+                    tint = EmeraldReady,
+                    modifier = Modifier.size(16.dp)
+                )
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    text = "Local Bridge",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = EmeraldReady,
+                    fontWeight = FontWeight.Bold
+                )
+            }
         }
     }
 }

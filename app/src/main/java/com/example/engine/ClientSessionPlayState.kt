@@ -595,7 +595,7 @@ object ClientSessionPlayReducer {
             )
         }.orEmpty()
 
-        val builtIn = BuiltInTcgCatalog.cardsForVariant(variantId).map { it.copy(artResId = null) }
+        val builtIn = BuiltInTcgCatalog.cardsForVariant(variantId)
         return (packCards + builtIn).ifEmpty {
             listOf(
                 CardTemplate(

@@ -9,8 +9,15 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -105,8 +112,11 @@ import com.example.engine.EphemeralClientSessionManager
 import com.example.ui.components.ClientSessionHandDock
 import com.example.ui.components.ConfirmOpenClientWindowDialog
 import com.example.ui.components.DuelDiskLpCounterBar
+import com.example.ui.components.GameClientStyle
 import com.example.ui.components.MultiSpaceClientViewport
 import com.example.ui.components.PendingClientLaunchSelection
+import com.example.ui.components.ThemedTabletopBackground
+import com.example.ui.components.resolveGameClientSkin
 import com.example.ui.screens.CardVaultAtlasScreen
 import com.example.ui.screens.ClientLauncherScreen
 import com.example.ui.screens.DiscordSettingsHubScreen
@@ -421,97 +431,133 @@ fun NexusTcgMainScreen(
     val currentActiveMatch = availableMatchesList.firstOrNull { it.id == activeMatchId }
         ?: availableMatchesList.firstOrNull()
 
-    // Full-screen uncluttered Client Session Host when an ephemeral client is mounted
     val mountedSession = activeEphemeralSession
     val mountedPlayState = clientPlayState
-    if (mountedSession != null && mountedPlayState != null) {
+    val isGameSessionActive = mountedSession != null && mountedPlayState != null
+
+    if (isGameSessionActive) {
         BackHandler {
             viewModel.closeActiveClientAndPurge()
         }
-        val startingLife = remember(mountedSession.sessionId) {
-            mountedPlayState.playerLife.coerceAtLeast(1L)
-        }
-        val supportsElevation = ClientRenderSpaceMode.ARENA_3D in mountedSession.supportedRenderSpaces ||
-            ClientRenderSpaceMode.SPACE_2_5D in mountedSession.supportedRenderSpaces
-
-        MyApplicationTheme(baseVariantId = selectedBaseVariantId) {
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(Color(0xFF0A0E17))
-                    .windowInsetsPadding(WindowInsets.safeDrawing)
-                    .testTag("ephemeral_client_session_host")
-            ) {
-                // 1. Clean Life Counter Bar
-                Box(modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) {
-                    DuelDiskLpCounterBar(
-                        hostName = mountedSession.clientName,
-                        opponentName = "Opponent AI",
-                        hostLife = mountedPlayState.playerLife,
-                        opponentLife = mountedPlayState.opponentLife,
-                        startingLife = startingLife,
-                        turnNumber = mountedPlayState.turnNumber.toLong(),
-                        activePhaseCode = mountedPlayState.currentPhase.code,
-                        accentColor = ElectricCyan
-                    )
-                }
-
-                // 2. Unified 3D / 2.5D / 2D Client Viewport (scrollable if compact height)
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth()
-                        .verticalScroll(rememberScrollState())
-                ) {
-                    MultiSpaceClientViewport(
-                        session = mountedSession,
-                        playState = mountedPlayState,
-                        ephemeralDiskBytes = ephemeralDiskBytes,
-                        onSwitchRenderSpace = { viewModel.switchClientRenderSpace(it) },
-                        onExitAndPurge = { viewModel.closeActiveClientAndPurge() },
-                        onSelectAttacker = { viewModel.clientSelectAttacker(it) },
-                        onResolveAttack = { attackerSlot, targetSlot ->
-                            viewModel.clientResolveAttack(attackerSlot, targetSlot)
-                        },
-                        onTogglePosture = { viewModel.clientTogglePosture(it) },
-                        onAdjustElevation3D = { slotId, deltaY ->
-                            viewModel.clientAdjustElevation3D(slotId, deltaY)
-                        },
-                        onTriggerTwistAction = { viewModel.clientTriggerTwistAction() },
-                        onGridCellTap = { row, col -> viewModel.clientPlaceOnGrid(row, col) },
-                        onSelectLane = { lane -> viewModel.clientPlayToLane(lane) },
-                        onGwentAction = { rowKind, pass -> viewModel.clientGwentAction(rowKind, pass) },
-                        onRoguelikeEndTurn = { viewModel.clientRoguelikeAction(endTurn = true) }
-                    )
-                }
-
-                // 3. Uncluttered Color-Coded Hand Dock
-                ClientSessionHandDock(
-                    playState = mountedPlayState,
-                    supportsElevation = supportsElevation,
-                    onPlayCard = { idx, toBackRow, elevY ->
-                        viewModel.clientPlayHandCard(
-                            handIndex = idx,
-                            toBackRow = toBackRow,
-                            elevationY = elevY
-                        )
-                    },
-                    onDrawCard = { viewModel.clientDrawCard() },
-                    onEndTurn = { viewModel.clientEndTurn() }
-                )
-            }
-        }
-        return
-    }
-
-    if (currentSection != NexusSection.LAUNCHER) {
+    } else if (currentSection != NexusSection.LAUNCHER) {
         BackHandler {
             currentSection = NexusSection.LAUNCHER
         }
     }
 
     MyApplicationTheme(baseVariantId = selectedBaseVariantId) {
-        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        AnimatedContent(
+            targetState = isGameSessionActive,
+            transitionSpec = {
+                (fadeIn(animationSpec = tween(320)) + scaleIn(initialScale = 0.96f, animationSpec = tween(320)))
+                    .togetherWith(fadeOut(animationSpec = tween(220)) + scaleOut(targetScale = 1.03f, animationSpec = tween(220)))
+            },
+            label = "full_screen_game_morph"
+        ) { inGameMode ->
+            if (inGameMode && mountedSession != null && mountedPlayState != null) {
+                val startingLife = remember(mountedSession.sessionId) {
+                    mountedPlayState.playerLife.coerceAtLeast(1L)
+                }
+                val supportsElevation = ClientRenderSpaceMode.ARENA_3D in mountedSession.supportedRenderSpaces ||
+                    ClientRenderSpaceMode.SPACE_2_5D in mountedSession.supportedRenderSpaces
+                val activeSkin = remember(
+                    mountedSession.clientId,
+                    selectedBaseVariantId,
+                    mountedSession.clientName,
+                    mountedPlayState.activeManifest
+                ) {
+                    resolveGameClientSkin(
+                        clientId = mountedSession.clientId,
+                        variantId = selectedBaseVariantId,
+                        displayName = mountedSession.clientName,
+                        manifest = mountedPlayState.activeManifest ?: mountedSession.ruleManifest
+                    )
+                }
+
+                // Full-bleed edge-to-edge TCG tabletop — Material TopAppBar, NavBar & outer chrome hidden
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(activeSkin.boardBottomColor)
+                        .testTag("ephemeral_client_session_host")
+                ) {
+                    ThemedTabletopBackground(
+                        skin = activeSkin,
+                        modifier = Modifier.fillMaxSize()
+                    )
+
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .windowInsetsPadding(WindowInsets.safeDrawing)
+                    ) {
+                        // Slim skin-tinted LP/Life bar (Hero Tavern mode uses centered Hero Portrait Shields)
+                        if (activeSkin.style != GameClientStyle.HERO_TAVERN_BOARD) {
+                            Box(modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)) {
+                                DuelDiskLpCounterBar(
+                                    hostName = mountedSession.clientName,
+                                    opponentName = "Opponent AI",
+                                    hostLife = mountedPlayState.playerLife,
+                                    opponentLife = mountedPlayState.opponentLife,
+                                    startingLife = startingLife,
+                                    turnNumber = mountedPlayState.turnNumber.toLong(),
+                                    activePhaseCode = mountedPlayState.currentPhase.code,
+                                    accentColor = activeSkin.primaryAccent
+                                )
+                            }
+                        }
+
+                        // Live Themed Battlefield Viewport
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxWidth()
+                                .verticalScroll(rememberScrollState())
+                        ) {
+                            MultiSpaceClientViewport(
+                                session = mountedSession,
+                                playState = mountedPlayState,
+                                ephemeralDiskBytes = ephemeralDiskBytes,
+                                onSwitchRenderSpace = { viewModel.switchClientRenderSpace(it) },
+                                onExitAndPurge = { viewModel.closeActiveClientAndPurge() },
+                                onSelectAttacker = { viewModel.clientSelectAttacker(it) },
+                                onResolveAttack = { attackerSlot, targetSlot ->
+                                    viewModel.clientResolveAttack(attackerSlot, targetSlot)
+                                },
+                                onTogglePosture = { viewModel.clientTogglePosture(it) },
+                                onAdjustElevation3D = { slotId, deltaY ->
+                                    viewModel.clientAdjustElevation3D(slotId, deltaY)
+                                },
+                                onTriggerTwistAction = { viewModel.clientTriggerTwistAction() },
+                                onGridCellTap = { row, col -> viewModel.clientPlaceOnGrid(row, col) },
+                                onSelectLane = { lane -> viewModel.clientPlayToLane(lane) },
+                                onGwentAction = { rowKind, pass -> viewModel.clientGwentAction(rowKind, pass) },
+                                onRoguelikeEndTurn = { viewModel.clientRoguelikeAction(endTurn = true) },
+                                onDrawCard = { viewModel.clientDrawCard() },
+                                onEndTurn = { viewModel.clientEndTurn() },
+                                skin = activeSkin
+                            )
+                        }
+
+                        // Fanned Curved Hand Dock with Floating Quick-Action Bar
+                        ClientSessionHandDock(
+                            playState = mountedPlayState,
+                            supportsElevation = supportsElevation,
+                            onPlayCard = { idx, toBackRow, elevY ->
+                                viewModel.clientPlayHandCard(
+                                    handIndex = idx,
+                                    toBackRow = toBackRow,
+                                    elevationY = elevY
+                                )
+                            },
+                            onDrawCard = { viewModel.clientDrawCard() },
+                            onEndTurn = { viewModel.clientEndTurn() },
+                            skin = activeSkin
+                        )
+                    }
+                }
+            } else {
+                BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
             val isExpanded = maxWidth >= 600.dp
 
             Scaffold(
@@ -967,6 +1013,8 @@ fun NexusTcgMainScreen(
                         )
                     }
                 )
+            }
+        }
             }
         }
     }
