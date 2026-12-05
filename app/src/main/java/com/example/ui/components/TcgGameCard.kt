@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -177,6 +178,14 @@ fun TcgGameCard(
         ),
         label = "tcg_card_posture_rotation"
     )
+    val postureScale by animateFloatAsState(
+        targetValue = if (isDefenseOrTapped) 0.84f else 1f,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioMediumBouncy,
+            stiffness = Spring.StiffnessMediumLow
+        ),
+        label = "tcg_card_posture_scale"
+    )
 
     val glowColor: Color? = when {
         isSelected -> RadiantGold
@@ -205,109 +214,137 @@ fun TcgGameCard(
         Modifier
     }
 
-    Box(
-        modifier = modifier
-            .testTag("tcg_game_card_${card.id}")
-            .aspectRatio(cardAspectRatio, matchHeightConstraintsFirst = isOnField)
-            .graphicsLayer {
-                rotationZ = rotationDeg
-                alpha = if (hasAttacked) 0.76f else 1f
-            }
-            .drawBehind {
-                if (glowColor != null) {
-                    val spread = 4.dp.toPx()
-                    val radius = if (isHeroMinionToken) size.width * 0.44f else 12.dp.toPx()
-                    drawRoundRect(
-                        color = glowColor.copy(alpha = 0.34f),
-                        topLeft = Offset(-spread, -spread),
-                        size = Size(size.width + spread * 2f, size.height + spread * 2f),
-                        cornerRadius = CornerRadius(radius, radius)
+    val cardContent: @Composable (Modifier) -> Unit = { fittedModifier ->
+        Box(
+            modifier = fittedModifier
+                .testTag("tcg_game_card_${card.id}")
+                .graphicsLayer {
+                    rotationZ = rotationDeg
+                    scaleX = postureScale
+                    scaleY = postureScale
+                    alpha = if (hasAttacked) 0.76f else 1f
+                }
+                .drawBehind {
+                    if (glowColor != null) {
+                        val spread = 4.dp.toPx()
+                        val radius = if (isHeroMinionToken) size.width * 0.44f else 12.dp.toPx()
+                        drawRoundRect(
+                            color = glowColor.copy(alpha = 0.34f),
+                            topLeft = Offset(-spread, -spread),
+                            size = Size(size.width + spread * 2f, size.height + spread * 2f),
+                            cornerRadius = CornerRadius(radius, radius)
+                        )
+                    }
+                }
+                .clip(outerShape)
+                .border(width = borderWidth, color = borderColor, shape = outerShape)
+                .then(interactiveModifier)
+        ) {
+            if (isOnField) {
+                if (isHeroMinionToken) {
+                    HeroMinionTokenFrame(
+                        card = card,
+                        artRes = artRes,
+                        isFoil = isFoil,
+                        skin = skin
+                    )
+                } else {
+                    BattlefieldArtFirstCardFrame(
+                        card = card,
+                        artRes = artRes,
+                        isFoil = isFoil,
+                        skin = skin
+                    )
+                }
+            } else {
+                when (skin.style) {
+                    GameClientStyle.CYBER_DUEL_DISK -> DuelDiskCardFrame(
+                        card = card,
+                        artRes = artRes,
+                        isFoil = isFoil,
+                        skin = skin
+                    )
+
+                    GameClientStyle.PLANAR_TABLETOP -> PlanarTabletopCardFrame(
+                        card = card,
+                        artRes = artRes,
+                        isFoil = isFoil,
+                        skin = skin
+                    )
+
+                    GameClientStyle.HERO_TAVERN_BOARD -> HeroHandCardFrame(
+                        card = card,
+                        artRes = artRes,
+                        isFoil = isFoil,
+                        skin = skin
+                    )
+
+                    GameClientStyle.STADIUM_ENERGY_MAT -> StadiumFullArtCardFrame(
+                        card = card,
+                        artRes = artRes,
+                        isFoil = isFoil,
+                        skin = skin
+                    )
+
+                    GameClientStyle.TACTICAL_LANE_STAGE -> TacticalLaneCardFrame(
+                        card = card,
+                        artRes = artRes,
+                        isFoil = isFoil,
+                        skin = skin
+                    )
+
+                    GameClientStyle.SPIRE_ROGUELIKE_STAGE -> SpireRoguelikeCardFrame(
+                        card = card,
+                        artRes = artRes,
+                        isFoil = isFoil,
+                        skin = skin
                     )
                 }
             }
-            .clip(outerShape)
-            .border(width = borderWidth, color = borderColor, shape = outerShape)
-            .then(interactiveModifier)
-    ) {
-        if (isOnField) {
-            if (isHeroMinionToken) {
-                HeroMinionTokenFrame(
-                    card = card,
-                    artRes = artRes,
-                    isFoil = isFoil,
-                    skin = skin
-                )
+
+            if (isDefenseOrTapped) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .padding(top = 2.dp)
+                        .background(Color.Black.copy(alpha = 0.78f), RoundedCornerShape(4.dp))
+                        .padding(horizontal = 4.dp, vertical = 1.dp)
+                ) {
+                    Text(
+                        text = if (skin.style == GameClientStyle.CYBER_DUEL_DISK) "DEF" else "TAP",
+                        color = RadiantGold,
+                        fontSize = 7.5.sp,
+                        fontWeight = FontWeight.Black,
+                        maxLines = 1
+                    )
+                }
+            }
+        }
+    }
+
+    if (isOnField) {
+        BoxWithConstraints(
+            modifier = modifier,
+            contentAlignment = Alignment.Center
+        ) {
+            val fitModifier = if (constraints.hasBoundedWidth && constraints.hasBoundedHeight && maxHeight > 0.dp) {
+                val containerRatio = maxWidth / maxHeight
+                if (containerRatio <= cardAspectRatio) {
+                    Modifier
+                        .fillMaxWidth()
+                        .aspectRatio(cardAspectRatio, matchHeightConstraintsFirst = false)
+                } else {
+                    Modifier
+                        .fillMaxHeight()
+                        .aspectRatio(cardAspectRatio, matchHeightConstraintsFirst = true)
+                }
             } else {
-                BattlefieldArtFirstCardFrame(
-                    card = card,
-                    artRes = artRes,
-                    isFoil = isFoil,
-                    skin = skin
-                )
+                Modifier.aspectRatio(cardAspectRatio)
             }
-        } else {
-            when (skin.style) {
-                GameClientStyle.CYBER_DUEL_DISK -> DuelDiskCardFrame(
-                    card = card,
-                    artRes = artRes,
-                    isFoil = isFoil,
-                    skin = skin
-                )
-
-                GameClientStyle.PLANAR_TABLETOP -> PlanarTabletopCardFrame(
-                    card = card,
-                    artRes = artRes,
-                    isFoil = isFoil,
-                    skin = skin
-                )
-
-                GameClientStyle.HERO_TAVERN_BOARD -> HeroHandCardFrame(
-                    card = card,
-                    artRes = artRes,
-                    isFoil = isFoil,
-                    skin = skin
-                )
-
-                GameClientStyle.STADIUM_ENERGY_MAT -> StadiumFullArtCardFrame(
-                    card = card,
-                    artRes = artRes,
-                    isFoil = isFoil,
-                    skin = skin
-                )
-
-                GameClientStyle.TACTICAL_LANE_STAGE -> TacticalLaneCardFrame(
-                    card = card,
-                    artRes = artRes,
-                    isFoil = isFoil,
-                    skin = skin
-                )
-
-                GameClientStyle.SPIRE_ROGUELIKE_STAGE -> SpireRoguelikeCardFrame(
-                    card = card,
-                    artRes = artRes,
-                    isFoil = isFoil,
-                    skin = skin
-                )
-            }
+            cardContent(fitModifier)
         }
-
-        if (isDefenseOrTapped) {
-            Box(
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .padding(top = 2.dp)
-                    .background(Color.Black.copy(alpha = 0.78f), RoundedCornerShape(4.dp))
-                    .padding(horizontal = 4.dp, vertical = 1.dp)
-            ) {
-                Text(
-                    text = if (skin.style == GameClientStyle.CYBER_DUEL_DISK) "DEF" else "TAP",
-                    color = RadiantGold,
-                    fontSize = 7.5.sp,
-                    fontWeight = FontWeight.Black,
-                    maxLines = 1
-                )
-            }
-        }
+    } else {
+        cardContent(modifier.aspectRatio(cardAspectRatio))
     }
 }
 
@@ -1310,6 +1347,7 @@ fun TcgCardBack(
     onClick: (() -> Unit)? = null
 ) {
     val shape = RoundedCornerShape(10.dp)
+    val showPhysicalStack = countBadge != null && countBadge > 1
     val clickMod = if (onClick != null) {
         Modifier.combinedClickable(onClick = onClick)
     } else {
@@ -1320,107 +1358,134 @@ fun TcgCardBack(
         modifier = modifier
             .testTag("tcg_card_back_${label ?: "pile"}")
             .aspectRatio(0.71f)
-            .clip(shape)
-            .background(
-                Brush.verticalGradient(
-                    listOf(
-                        skin.cardBackBaseColor,
-                        skin.boardBottomColor,
-                        skin.cardBackBaseColor
-                    )
-                )
-            )
-            .border(1.6.dp, skin.cardBackEmblemColor.copy(alpha = 0.85f), shape)
             .then(clickMod)
     ) {
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            val inset = size.minDimension * 0.10f
-            val innerW = size.width - inset * 2f
-            val innerH = size.height - inset * 2f
-            val cx = size.width / 2f
-            val cy = size.height / 2f
-
-            // Inner metallic rectangle frame
-            drawRoundRect(
-                color = skin.cardBackEmblemColor.copy(alpha = 0.55f),
-                topLeft = Offset(inset, inset),
-                size = Size(innerW, innerH),
-                cornerRadius = CornerRadius(8.dp.toPx(), 8.dp.toPx()),
-                style = Stroke(width = 1.4.dp.toPx())
+        // 3 subtle offset stacked card-edge layers underneath when representing a physical Deck pile
+        if (showPhysicalStack) {
+            val stackLayers = listOf(
+                Triple(4.5.dp, Color(0xFF0A0F1A), skin.cardBackEmblemColor.copy(alpha = 0.38f)),
+                Triple(3.0.dp, Color(0xFFC8D2DF), skin.cardBackBaseColor.copy(alpha = 0.85f)),
+                Triple(1.5.dp, Color(0xFFE5ECF4), skin.cardBackEmblemColor.copy(alpha = 0.60f))
             )
-
-            // Outer arcane diamond
-            val diamond = Path().apply {
-                moveTo(cx, inset + innerH * 0.08f)
-                lineTo(size.width - inset - innerW * 0.08f, cy)
-                lineTo(cx, size.height - inset - innerH * 0.08f)
-                lineTo(inset + innerW * 0.08f, cy)
-                close()
+            stackLayers.forEach { (shiftDp, edgeFill, edgeBorder) ->
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(end = 4.5.dp, bottom = 4.5.dp)
+                        .offset(x = shiftDp, y = shiftDp)
+                        .clip(shape)
+                        .background(edgeFill)
+                        .border(0.9.dp, edgeBorder, shape)
+                )
             }
-            drawPath(
-                path = diamond,
-                color = skin.primaryAccent.copy(alpha = 0.18f)
-            )
-            drawPath(
-                path = diamond,
-                color = skin.cardBackEmblemColor.copy(alpha = 0.8f),
-                style = Stroke(width = 1.5.dp.toPx())
-            )
-
-            // Central concentric medallion
-            val coreR = size.minDimension * 0.19f
-            drawCircle(
-                color = skin.primaryAccent.copy(alpha = 0.25f),
-                radius = coreR,
-                center = Offset(cx, cy)
-            )
-            drawCircle(
-                color = skin.cardBackEmblemColor,
-                radius = coreR,
-                center = Offset(cx, cy),
-                style = Stroke(width = 1.6.dp.toPx())
-            )
-            drawCircle(
-                color = skin.secondaryAccent.copy(alpha = 0.9f),
-                radius = coreR * 0.42f,
-                center = Offset(cx, cy)
-            )
         }
 
-        if (!label.isNullOrBlank()) {
-            Box(
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .padding(bottom = 5.dp)
-                    .background(Color.Black.copy(alpha = 0.72f), RoundedCornerShape(4.dp))
-                    .padding(horizontal = 5.dp, vertical = 1.dp)
-            ) {
-                Text(
-                    text = label,
+        // Top Card Back Face
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .then(if (showPhysicalStack) Modifier.padding(end = 4.5.dp, bottom = 4.5.dp) else Modifier)
+                .clip(shape)
+                .background(
+                    Brush.verticalGradient(
+                        listOf(
+                            skin.cardBackBaseColor,
+                            skin.boardBottomColor,
+                            skin.cardBackBaseColor
+                        )
+                    )
+                )
+                .border(1.6.dp, skin.cardBackEmblemColor.copy(alpha = 0.85f), shape)
+        ) {
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val inset = size.minDimension * 0.10f
+                val innerW = size.width - inset * 2f
+                val innerH = size.height - inset * 2f
+                val cx = size.width / 2f
+                val cy = size.height / 2f
+
+                // Inner metallic rectangle frame
+                drawRoundRect(
+                    color = skin.cardBackEmblemColor.copy(alpha = 0.55f),
+                    topLeft = Offset(inset, inset),
+                    size = Size(innerW, innerH),
+                    cornerRadius = CornerRadius(8.dp.toPx(), 8.dp.toPx()),
+                    style = Stroke(width = 1.4.dp.toPx())
+                )
+
+                // Outer arcane diamond
+                val diamond = Path().apply {
+                    moveTo(cx, inset + innerH * 0.08f)
+                    lineTo(size.width - inset - innerW * 0.08f, cy)
+                    lineTo(cx, size.height - inset - innerH * 0.08f)
+                    lineTo(inset + innerW * 0.08f, cy)
+                    close()
+                }
+                drawPath(
+                    path = diamond,
+                    color = skin.primaryAccent.copy(alpha = 0.18f)
+                )
+                drawPath(
+                    path = diamond,
+                    color = skin.cardBackEmblemColor.copy(alpha = 0.8f),
+                    style = Stroke(width = 1.5.dp.toPx())
+                )
+
+                // Central concentric medallion
+                val coreR = size.minDimension * 0.19f
+                drawCircle(
+                    color = skin.primaryAccent.copy(alpha = 0.25f),
+                    radius = coreR,
+                    center = Offset(cx, cy)
+                )
+                drawCircle(
                     color = skin.cardBackEmblemColor,
-                    fontSize = 7.5.sp,
-                    fontWeight = FontWeight.Black,
-                    maxLines = 1
+                    radius = coreR,
+                    center = Offset(cx, cy),
+                    style = Stroke(width = 1.6.dp.toPx())
+                )
+                drawCircle(
+                    color = skin.secondaryAccent.copy(alpha = 0.9f),
+                    radius = coreR * 0.42f,
+                    center = Offset(cx, cy)
                 )
             }
-        }
 
-        if (countBadge != null) {
-            Box(
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(4.dp)
-                    .background(skin.primaryAccent, RoundedCornerShape(10.dp))
-                    .border(1.dp, Color.White, RoundedCornerShape(10.dp))
-                    .padding(horizontal = 6.dp, vertical = 1.dp)
-            ) {
-                Text(
-                    text = "$countBadge",
-                    color = Color(0xFF050A14),
-                    fontSize = 9.sp,
-                    fontWeight = FontWeight.Black,
-                    maxLines = 1
-                )
+            if (!label.isNullOrBlank()) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(bottom = 5.dp)
+                        .background(Color.Black.copy(alpha = 0.72f), RoundedCornerShape(4.dp))
+                        .padding(horizontal = 5.dp, vertical = 1.dp)
+                ) {
+                    Text(
+                        text = label,
+                        color = skin.cardBackEmblemColor,
+                        fontSize = 7.5.sp,
+                        fontWeight = FontWeight.Black,
+                        maxLines = 1
+                    )
+                }
+            }
+
+            if (countBadge != null) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(3.dp)
+                        .background(skin.primaryAccent, RoundedCornerShape(10.dp))
+                        .border(1.dp, Color.White, RoundedCornerShape(10.dp))
+                        .padding(horizontal = 5.dp, vertical = 1.dp)
+                ) {
+                    Text(
+                        text = "$countBadge",
+                        color = Color(0xFF050A14),
+                        fontSize = 9.sp,
+                        fontWeight = FontWeight.Black,
+                        maxLines = 1
+                    )
+                }
             }
         }
     }

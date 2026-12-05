@@ -533,6 +533,7 @@ fun NexusTcgMainScreen(
                                     onEndTurn = { viewModel.clientEndTurn() },
                                     isPauseMenuOpen = showGamePauseMenu,
                                     onPauseMenuOpenChange = { showGamePauseMenu = it },
+                                    showBackground = false,
                                     skin = activeSkin,
                                     modifier = Modifier.fillMaxSize()
                                 )

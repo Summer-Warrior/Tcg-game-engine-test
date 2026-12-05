@@ -16,6 +16,7 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -81,14 +82,19 @@ import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
+import com.example.R
 import com.example.data.CardTemplate
 import com.example.engine.ClientBoardEntity
 import com.example.engine.ClientBoardMode
@@ -106,6 +112,7 @@ import com.example.ui.theme.RadiantGold
 import com.example.ui.theme.rememberChamferedDuelShape
 import kotlin.math.cos
 import kotlin.math.hypot
+import kotlin.math.roundToInt
 import kotlin.math.sin
 
 private val ArenaObsidian = Color(0xFF0A0E17)
@@ -144,6 +151,7 @@ fun MultiSpaceClientViewport(
     onEndTurn: () -> Unit = {},
     isPauseMenuOpen: Boolean = false,
     onPauseMenuOpenChange: ((Boolean) -> Unit)? = null,
+    showBackground: Boolean = true,
     skin: GameClientSkin = resolveGameClientSkin(
         clientId = session.clientId,
         displayName = session.clientName,
@@ -287,11 +295,13 @@ fun MultiSpaceClientViewport(
     ) {
         val hasBoundedHeight = constraints.hasBoundedHeight
 
-        // 1. Full-Bleed Themed Tabletop Background
-        ThemedTabletopBackground(
-            skin = skin,
-            modifier = Modifier.matchParentSize()
-        )
+        // 1. Full-Bleed Themed Tabletop Background (skipped when parent already renders full-screen backdrop)
+        if (showBackground) {
+            ThemedTabletopBackground(
+                skin = skin,
+                modifier = Modifier.matchParentSize()
+            )
+        }
 
         // 2. Live Game Surface (Clean, Zero Dev Clutter, Fits on 1 Screen with Zero Scrolling)
         Column(
@@ -793,32 +803,49 @@ private fun Playmat2DViewport(
     val plrFront = playState.entities.filter { !it.isOpponent && !it.isBackRow }
     val plrBack = playState.entities.filter { !it.isOpponent && it.isBackRow }
 
+    val showBackRows = skin.style != GameClientStyle.HERO_TAVERN_BOARD
+    val frontRowWeight = when (skin.style) {
+        GameClientStyle.HERO_TAVERN_BOARD -> 1.0f
+        GameClientStyle.PLANAR_TABLETOP -> 1.65f
+        GameClientStyle.STADIUM_ENERGY_MAT -> 1.55f
+        else -> 1.45f
+    }
+    val backRowWeight = when (skin.style) {
+        GameClientStyle.PLANAR_TABLETOP -> 0.72f
+        GameClientStyle.STADIUM_ENERGY_MAT -> 0.75f
+        else -> 1.0f
+    }
+
     Column(
         modifier = modifier
             .padding(vertical = 2.dp)
             .testTag("viewport_playmat_2d"),
-        verticalArrangement = Arrangement.spacedBy(4.dp)
+        verticalArrangement = Arrangement.spacedBy(if (skin.style == GameClientStyle.HERO_TAVERN_BOARD) 6.dp else 4.dp)
     ) {
-        PlaymatCardRow(
-            slots = oppBack,
-            skin = skin,
-            selectedAttackerSlotId = playState.selectedAttackerSlotId,
-            onSlotTap = onSlotTap,
-            onSlotLongPress = onSlotLongPress,
-            isElevated25D = false,
-            modifier = Modifier
-                .weight(1.0f)
-                .fillMaxWidth()
-        )
+        if (showBackRows) {
+            PlaymatCardRow(
+                slots = oppBack,
+                skin = skin,
+                isBackRow = true,
+                selectedAttackerSlotId = playState.selectedAttackerSlotId,
+                onSlotTap = onSlotTap,
+                onSlotLongPress = onSlotLongPress,
+                isElevated25D = false,
+                modifier = Modifier
+                    .weight(backRowWeight)
+                    .fillMaxWidth()
+            )
+        }
         PlaymatCardRow(
             slots = oppFront,
             skin = skin,
+            isBackRow = false,
             selectedAttackerSlotId = playState.selectedAttackerSlotId,
             onSlotTap = onSlotTap,
             onSlotLongPress = onSlotLongPress,
             isElevated25D = false,
             modifier = Modifier
-                .weight(1.45f)
+                .weight(frontRowWeight)
                 .fillMaxWidth()
         )
 
@@ -834,25 +861,29 @@ private fun Playmat2DViewport(
         PlaymatCardRow(
             slots = plrFront,
             skin = skin,
+            isBackRow = false,
             selectedAttackerSlotId = playState.selectedAttackerSlotId,
             onSlotTap = onSlotTap,
             onSlotLongPress = onSlotLongPress,
             isElevated25D = false,
             modifier = Modifier
-                .weight(1.45f)
+                .weight(frontRowWeight)
                 .fillMaxWidth()
         )
-        PlaymatCardRow(
-            slots = plrBack,
-            skin = skin,
-            selectedAttackerSlotId = playState.selectedAttackerSlotId,
-            onSlotTap = onSlotTap,
-            onSlotLongPress = onSlotLongPress,
-            isElevated25D = false,
-            modifier = Modifier
-                .weight(1.0f)
-                .fillMaxWidth()
-        )
+        if (showBackRows) {
+            PlaymatCardRow(
+                slots = plrBack,
+                skin = skin,
+                isBackRow = true,
+                selectedAttackerSlotId = playState.selectedAttackerSlotId,
+                onSlotTap = onSlotTap,
+                onSlotLongPress = onSlotLongPress,
+                isElevated25D = false,
+                modifier = Modifier
+                    .weight(backRowWeight)
+                    .fillMaxWidth()
+            )
+        }
     }
 }
 
@@ -872,16 +903,30 @@ private fun Space25DViewport(
     val plrFront = playState.entities.filter { !it.isOpponent && !it.isBackRow }
     val plrBack = playState.entities.filter { !it.isOpponent && it.isBackRow }
 
+    val showBackRows = skin.style != GameClientStyle.HERO_TAVERN_BOARD
+    val frontRowWeight = when (skin.style) {
+        GameClientStyle.HERO_TAVERN_BOARD -> 1.0f
+        GameClientStyle.PLANAR_TABLETOP -> 1.65f
+        GameClientStyle.STADIUM_ENERGY_MAT -> 1.55f
+        else -> 1.45f
+    }
+    val backRowWeight = when (skin.style) {
+        GameClientStyle.PLANAR_TABLETOP -> 0.72f
+        GameClientStyle.STADIUM_ENERGY_MAT -> 0.75f
+        else -> 1.0f
+    }
+    val halfWeight = if (showBackRows) frontRowWeight + backRowWeight else 1.0f
+
     Column(
         modifier = modifier
             .padding(vertical = 2.dp)
             .testTag("viewport_space_2_5d"),
-        verticalArrangement = Arrangement.spacedBy(4.dp)
+        verticalArrangement = Arrangement.spacedBy(if (skin.style == GameClientStyle.HERO_TAVERN_BOARD) 6.dp else 4.dp)
     ) {
         // Opponent playmat half tilted in 2.5D perspective
         Column(
             modifier = Modifier
-                .weight(2.45f)
+                .weight(halfWeight)
                 .fillMaxWidth()
                 .graphicsLayer {
                     rotationX = 18f
@@ -889,26 +934,30 @@ private fun Space25DViewport(
                 },
             verticalArrangement = Arrangement.spacedBy(5.dp)
         ) {
-            PlaymatCardRow(
-                slots = oppBack,
-                skin = skin,
-                selectedAttackerSlotId = playState.selectedAttackerSlotId,
-                onSlotTap = onSlotTap,
-                onSlotLongPress = onSlotLongPress,
-                isElevated25D = true,
-                modifier = Modifier
-                    .weight(1.0f)
-                    .fillMaxWidth()
-            )
+            if (showBackRows) {
+                PlaymatCardRow(
+                    slots = oppBack,
+                    skin = skin,
+                    isBackRow = true,
+                    selectedAttackerSlotId = playState.selectedAttackerSlotId,
+                    onSlotTap = onSlotTap,
+                    onSlotLongPress = onSlotLongPress,
+                    isElevated25D = true,
+                    modifier = Modifier
+                        .weight(backRowWeight)
+                        .fillMaxWidth()
+                )
+            }
             PlaymatCardRow(
                 slots = oppFront,
                 skin = skin,
+                isBackRow = false,
                 selectedAttackerSlotId = playState.selectedAttackerSlotId,
                 onSlotTap = onSlotTap,
                 onSlotLongPress = onSlotLongPress,
                 isElevated25D = true,
                 modifier = Modifier
-                    .weight(1.45f)
+                    .weight(frontRowWeight)
                     .fillMaxWidth()
             )
         }
@@ -926,7 +975,7 @@ private fun Space25DViewport(
         // Player playmat half tilted in 2.5D perspective
         Column(
             modifier = Modifier
-                .weight(2.45f)
+                .weight(halfWeight)
                 .fillMaxWidth()
                 .graphicsLayer {
                     rotationX = 18f
@@ -937,25 +986,29 @@ private fun Space25DViewport(
             PlaymatCardRow(
                 slots = plrFront,
                 skin = skin,
+                isBackRow = false,
                 selectedAttackerSlotId = playState.selectedAttackerSlotId,
                 onSlotTap = onSlotTap,
                 onSlotLongPress = onSlotLongPress,
                 isElevated25D = true,
                 modifier = Modifier
-                    .weight(1.45f)
+                    .weight(frontRowWeight)
                     .fillMaxWidth()
             )
-            PlaymatCardRow(
-                slots = plrBack,
-                skin = skin,
-                selectedAttackerSlotId = playState.selectedAttackerSlotId,
-                onSlotTap = onSlotTap,
-                onSlotLongPress = onSlotLongPress,
-                isElevated25D = true,
-                modifier = Modifier
-                    .weight(1.0f)
-                    .fillMaxWidth()
-            )
+            if (showBackRows) {
+                PlaymatCardRow(
+                    slots = plrBack,
+                    skin = skin,
+                    isBackRow = true,
+                    selectedAttackerSlotId = playState.selectedAttackerSlotId,
+                    onSlotTap = onSlotTap,
+                    onSlotLongPress = onSlotLongPress,
+                    isElevated25D = true,
+                    modifier = Modifier
+                        .weight(backRowWeight)
+                        .fillMaxWidth()
+                )
+            }
         }
     }
 }
@@ -964,6 +1017,7 @@ private fun Space25DViewport(
 private fun PlaymatCardRow(
     slots: List<ClientBoardEntity>,
     skin: GameClientSkin,
+    isBackRow: Boolean,
     selectedAttackerSlotId: String?,
     onSlotTap: (ClientBoardEntity) -> Unit,
     onSlotLongPress: (ClientBoardEntity) -> Unit,
@@ -1002,60 +1056,122 @@ private fun PlaymatCardRow(
 
     Row(
         modifier = modifier,
-        horizontalArrangement = Arrangement.spacedBy(5.dp),
+        horizontalArrangement = Arrangement.spacedBy(
+            when (skin.style) {
+                GameClientStyle.HERO_TAVERN_BOARD -> 7.dp
+                GameClientStyle.PLANAR_TABLETOP -> 6.dp
+                else -> 5.dp
+            }
+        ),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        slots.forEach { entity ->
+        slots.forEachIndexed { index, entity ->
             val card = entity.card
             val isSelectedAttacker = entity.slotId == selectedAttackerSlotId
             val isValidTarget = selectedAttackerSlotId != null && entity.isOpponent && card != null
+            val isStadiumSpotlight = skin.style == GameClientStyle.STADIUM_ENERGY_MAT && !isBackRow && index == 2
+            val slotWeight = if (isStadiumSpotlight) 1.45f else 1.0f
+
             val zoneGlowColor = when {
                 isSelectedAttacker -> RadiantGold
                 isValidTarget -> CrimsonAlert.copy(alpha = targetPulseAlpha)
+                isStadiumSpotlight -> RadiantGold
                 entity.isOpponent -> CrimsonAlert.copy(alpha = 0.42f)
-                else -> skin.slotBorderColor.copy(alpha = 0.45f)
+                else -> skin.slotBorderColor.copy(alpha = 0.48f)
             }
             val liftDp = if (isElevated25D && card != null) (-(entity.coord3D.y * 12f) - 2f).dp else 0.dp
+            val slotZIndex = when {
+                isSelectedAttacker -> 3f
+                card != null && entity.isDefenseOrTapped -> 2f
+                isStadiumSpotlight -> 1.5f
+                else -> 0f
+            }
 
+            // Outer slot Box has NO .clip(...) so 90-degree Defense/Tapped cards are never clipped!
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
-                    .weight(1f)
+                    .weight(slotWeight)
                     .fillMaxHeight()
-                    .clip(RoundedCornerShape(9.dp))
-                    .background(skin.slotFillColor.copy(alpha = if (card != null) 0.25f else 0.48f))
-                    .border(
-                        width = if (isValidTarget) 2.dp else if (isSelectedAttacker) 1.6.dp else 1.dp,
-                        color = zoneGlowColor,
-                        shape = RoundedCornerShape(9.dp)
-                    )
+                    .zIndex(slotZIndex)
                     .clickable { onSlotTap(entity) }
                     .testTag("board_slot_${entity.slotId}")
             ) {
+                // Sibling Recessed Zone Frame / Border behind TcgGameCard (morphs per GameClientStyle)
+                PlaymatZoneBackdrop(
+                    skin = skin,
+                    isBackRow = isBackRow,
+                    isStadiumSpotlight = isStadiumSpotlight,
+                    isSelectedAttacker = isSelectedAttacker,
+                    isValidTarget = isValidTarget,
+                    hasCard = card != null,
+                    zoneGlowColor = zoneGlowColor,
+                    modifier = Modifier.matchParentSize()
+                )
+
                 if (card == null) {
-                    // Glowing recessed playmat zone reticle
+                    // Empty Zone Reticle / Label tailored to active GameClientStyle
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.Center,
                         modifier = Modifier.padding(2.dp)
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .size(12.dp)
-                                .border(
-                                    width = 1.dp,
-                                    color = zoneGlowColor.copy(alpha = 0.55f),
-                                    shape = RoundedCornerShape(3.dp)
+                        if (isStadiumSpotlight) {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(RadiantGold.copy(alpha = 0.22f))
+                                    .border(1.dp, RadiantGold.copy(alpha = 0.85f), RoundedCornerShape(6.dp))
+                                    .padding(horizontal = 5.dp, vertical = 2.dp)
+                            ) {
+                                Text(
+                                    text = "★ ACTIVE",
+                                    fontSize = 7.5.sp,
+                                    fontFamily = FontFamily.Monospace,
+                                    fontWeight = FontWeight.Black,
+                                    color = RadiantGold,
+                                    maxLines = 1
                                 )
-                        )
-                        Spacer(Modifier.height(2.dp))
-                        Text(
-                            text = entity.label,
-                            fontSize = 7.sp,
-                            fontFamily = FontFamily.Monospace,
-                            color = skin.slotBorderColor.copy(alpha = 0.55f),
-                            maxLines = 1
-                        )
+                            }
+                        } else if (skin.style == GameClientStyle.PLANAR_TABLETOP) {
+                            Text(
+                                text = if (isBackRow) "LAND" else "FIELD",
+                                fontSize = 6.5.sp,
+                                fontFamily = FontFamily.Monospace,
+                                fontWeight = FontWeight.SemiBold,
+                                color = skin.primaryAccent.copy(alpha = 0.42f),
+                                maxLines = 1
+                            )
+                        } else if (skin.style == GameClientStyle.HERO_TAVERN_BOARD) {
+                            Box(
+                                modifier = Modifier
+                                    .size(16.dp)
+                                    .border(
+                                        width = 1.dp,
+                                        color = skin.secondaryAccent.copy(alpha = 0.35f),
+                                        shape = CircleShape
+                                    )
+                            )
+                        } else {
+                            Box(
+                                modifier = Modifier
+                                    .size(12.dp)
+                                    .border(
+                                        width = 1.dp,
+                                        color = zoneGlowColor.copy(alpha = 0.60f),
+                                        shape = RoundedCornerShape(3.dp)
+                                    )
+                            )
+                            Spacer(Modifier.height(2.dp))
+                            Text(
+                                text = if (skin.style == GameClientStyle.STADIUM_ENERGY_MAT && isBackRow) "ENG" else entity.label,
+                                fontSize = 7.sp,
+                                fontFamily = FontFamily.Monospace,
+                                color = skin.slotBorderColor.copy(alpha = 0.58f),
+                                maxLines = 1
+                            )
+                        }
                     }
                 } else {
                     if (isElevated25D) {
@@ -1081,7 +1197,7 @@ private fun PlaymatCardRow(
                         onClick = { onSlotTap(entity) },
                         onLongClick = { onSlotLongPress(entity) },
                         modifier = Modifier
-                            .fillMaxHeight()
+                            .fillMaxSize()
                             .padding(2.dp)
                             .offset(y = liftDp)
                             .then(
@@ -1135,7 +1251,148 @@ private fun PlaymatCardRow(
     }
 }
 
+@Composable
+private fun PlaymatZoneBackdrop(
+    skin: GameClientSkin,
+    isBackRow: Boolean,
+    isStadiumSpotlight: Boolean,
+    isSelectedAttacker: Boolean,
+    isValidTarget: Boolean,
+    hasCard: Boolean,
+    zoneGlowColor: Color,
+    modifier: Modifier = Modifier
+) {
+    when {
+        isStadiumSpotlight -> {
+            val spotShape = RoundedCornerShape(12.dp)
+            Box(
+                modifier = modifier
+                    .clip(spotShape)
+                    .background(
+                        Brush.radialGradient(
+                            listOf(
+                                RadiantGold.copy(alpha = if (hasCard) 0.28f else 0.34f),
+                                skin.slotFillColor.copy(alpha = 0.50f)
+                            )
+                        )
+                    )
+                    .border(
+                        width = if (isValidTarget || isSelectedAttacker) 2.2.dp else 1.8.dp,
+                        color = if (isValidTarget) zoneGlowColor else RadiantGold,
+                        shape = spotShape
+                    )
+            ) {
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    val r = size.minDimension * 0.42f
+                    drawCircle(
+                        color = RadiantGold.copy(alpha = 0.38f),
+                        radius = r,
+                        center = Offset(size.width / 2f, size.height / 2f),
+                        style = Stroke(width = 1.6.dp.toPx())
+                    )
+                }
+            }
+        }
+
+        skin.style == GameClientStyle.PLANAR_TABLETOP -> {
+            // Subtle open tabletop feel: faint borderless brass corner brackets instead of rigid heavy boxes
+            val cornerColor = if (isSelectedAttacker || isValidTarget) {
+                zoneGlowColor
+            } else {
+                skin.primaryAccent.copy(alpha = if (isBackRow) 0.32f else 0.38f)
+            }
+            Box(
+                modifier = modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(
+                        if (isBackRow) skin.boardTopColor.copy(alpha = 0.28f)
+                        else Color.Black.copy(alpha = if (hasCard) 0.08f else 0.14f)
+                    )
+            ) {
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    val len = size.minDimension * 0.22f
+                    val strokeW = if (isSelectedAttacker || isValidTarget) 2.dp.toPx() else 1.1.dp.toPx()
+                    val pad = 2.dp.toPx()
+                    // Top-left corner
+                    drawLine(cornerColor, Offset(pad, pad), Offset(pad + len, pad), strokeW)
+                    drawLine(cornerColor, Offset(pad, pad), Offset(pad, pad + len), strokeW)
+                    // Top-right corner
+                    drawLine(cornerColor, Offset(size.width - pad, pad), Offset(size.width - pad - len, pad), strokeW)
+                    drawLine(cornerColor, Offset(size.width - pad, pad), Offset(size.width - pad, pad + len), strokeW)
+                    // Bottom-left corner
+                    drawLine(cornerColor, Offset(pad, size.height - pad), Offset(pad + len, size.height - pad), strokeW)
+                    drawLine(cornerColor, Offset(pad, size.height - pad), Offset(pad, size.height - pad - len), strokeW)
+                    // Bottom-right corner
+                    drawLine(cornerColor, Offset(size.width - pad, size.height - pad), Offset(size.width - pad - len, size.height - pad), strokeW)
+                    drawLine(cornerColor, Offset(size.width - pad, size.height - pad), Offset(size.width - pad, size.height - pad - len), strokeW)
+                }
+            }
+        }
+
+        skin.style == GameClientStyle.HERO_TAVERN_BOARD -> {
+            // Chunky oval/rounded tavern minion pedestal pads
+            val padShape = RoundedCornerShape(22.dp)
+            Box(
+                modifier = modifier
+                    .clip(padShape)
+                    .background(skin.slotFillColor.copy(alpha = if (hasCard) 0.18f else 0.36f))
+                    .border(
+                        width = if (isValidTarget) 2.dp else if (isSelectedAttacker) 1.6.dp else 1.dp,
+                        color = if (isSelectedAttacker || isValidTarget) zoneGlowColor else skin.secondaryAccent.copy(alpha = 0.30f),
+                        shape = padShape
+                    )
+            )
+        }
+
+        else -> {
+            // Iconic Cyber Duel Disk & Stadium Bench sharp holographic duel zones with corner reticles
+            val zoneShape = RoundedCornerShape(9.dp)
+            Box(
+                modifier = modifier
+                    .clip(zoneShape)
+                    .background(
+                        skin.slotFillColor.copy(
+                            alpha = when {
+                                skin.style == GameClientStyle.STADIUM_ENERGY_MAT && isBackRow -> 0.34f
+                                hasCard -> 0.24f
+                                else -> 0.48f
+                            }
+                        )
+                    )
+                    .border(
+                        width = if (isValidTarget) 2.dp else if (isSelectedAttacker) 1.6.dp else 1.dp,
+                        color = zoneGlowColor,
+                        shape = zoneShape
+                    )
+            ) {
+                if (skin.style == GameClientStyle.CYBER_DUEL_DISK) {
+                    Canvas(modifier = Modifier.fillMaxSize()) {
+                        val c = zoneGlowColor.copy(alpha = 0.72f)
+                        val tick = 7.dp.toPx()
+                        val sw = 1.5.dp.toPx()
+                        drawLine(c, Offset(2f, 2f), Offset(2f + tick, 2f), sw)
+                        drawLine(c, Offset(2f, 2f), Offset(2f, 2f + tick), sw)
+                        drawLine(c, Offset(size.width - 2f, 2f), Offset(size.width - 2f - tick, 2f), sw)
+                        drawLine(c, Offset(size.width - 2f, 2f), Offset(size.width - 2f, 2f + tick), sw)
+                        drawLine(c, Offset(2f, size.height - 2f), Offset(2f + tick, size.height - 2f), sw)
+                        drawLine(c, Offset(2f, size.height - 2f), Offset(2f, size.height - 2f - tick), sw)
+                        drawLine(c, Offset(size.width - 2f, size.height - 2f), Offset(size.width - 2f - tick, size.height - 2f), sw)
+                        drawLine(c, Offset(size.width - 2f, size.height - 2f), Offset(size.width - 2f, size.height - 2f - tick), sw)
+                    }
+                }
+            }
+        }
+    }
+}
+
 private data class Projected3DPoint(val x: Float, val y: Float, val depth: Float)
+
+private data class Projected3DEntityPlacement(
+    val entity: ClientBoardEntity,
+    val floorCenter: Projected3DPoint,
+    val hologramAnchor: Projected3DPoint,
+    val customObjMesh: LoadedObjMesh3D?
+)
 
 @Composable
 private fun Arena3DSpatialViewport(
@@ -1148,8 +1405,19 @@ private fun Arena3DSpatialViewport(
 ) {
     var yawDeg by remember { mutableFloatStateOf(16f) }
     var pitchDeg by remember { mutableFloatStateOf(30f) }
-    val projectedCenters = remember { mutableStateMapOf<String, Offset>() }
     val shape = rememberChamferedDuelShape(12.dp)
+    val density = LocalDensity.current
+
+    val holoPulseTransition = rememberInfiniteTransition(label = "solidVisionPulse")
+    val holoGlowAlpha by holoPulseTransition.animateFloat(
+        initialValue = 0.65f,
+        targetValue = 1.0f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1200),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "solidVisionGlow"
+    )
 
     fun resolveMeshForEntity(card: CardTemplate): LoadedObjMesh3D? {
         if (mountedObjMeshes.isEmpty()) return null
@@ -1186,7 +1454,7 @@ private fun Arena3DSpatialViewport(
         return Projected3DPoint(sx, sy, safeDepth)
     }
 
-    Box(
+    BoxWithConstraints(
         modifier = modifier
             .fillMaxWidth()
             .heightIn(min = 240.dp)
@@ -1208,22 +1476,71 @@ private fun Arena3DSpatialViewport(
                     pitchDeg = (pitchDeg + dragAmount.y * 0.25f).coerceIn(12f, 64f)
                 }
             }
-            .pointerInput(playState.entities, playState.selectedAttackerSlotId) {
-                detectTapGestures { tapOffset ->
-                    val hitSlotId = projectedCenters.entries
-                        .minByOrNull { (_, pos) -> hypot(pos.x - tapOffset.x, pos.y - tapOffset.y) }
-                        ?.takeIf { (_, pos) -> hypot(pos.x - tapOffset.x, pos.y - tapOffset.y) <= 58f }
-                        ?.key
-                    if (hitSlotId != null) {
-                        playState.entities.firstOrNull { it.slotId == hitSlotId }?.let { onSlotTap(it) }
-                    } else if (playState.selectedAttackerSlotId != null && !playState.hasOpponentFrontline) {
-                        onDirectAttack()
-                    }
-                }
-            }
             .testTag("viewport_arena_3d")
     ) {
-        Canvas(modifier = Modifier.fillMaxSize()) {
+        val viewportW = constraints.maxWidth.toFloat().coerceAtLeast(1f)
+        val viewportH = constraints.maxHeight.toFloat().coerceAtLeast(1f)
+
+        val projectedPlacements = remember(
+            playState.entities,
+            yawDeg,
+            pitchDeg,
+            viewportW,
+            viewportH,
+            mountedObjMeshes
+        ) {
+            playState.entities.map { entity ->
+                val floorProj = project3D(SpatialCoord3D(entity.coord3D.x, 0f, entity.coord3D.z), viewportW, viewportH)
+                val card = entity.card
+                val customMesh = card?.let { resolveMeshForEntity(it) }
+                val anchorY = when {
+                    card == null -> 0f
+                    customMesh != null && customMesh.vertices.isNotEmpty() && customMesh.faces.isNotEmpty() -> {
+                        val meshScale = if (entity.isDefenseOrTapped) 0.50f else 0.72f
+                        entity.coord3D.y + meshScale * 0.65f
+                    }
+                    else -> {
+                        val lift = if (entity.isDefenseOrTapped) 0.36f else 0.54f
+                        entity.coord3D.y + lift
+                    }
+                }
+                val anchorProj = project3D(
+                    SpatialCoord3D(entity.coord3D.x, anchorY, entity.coord3D.z),
+                    viewportW,
+                    viewportH
+                )
+                Projected3DEntityPlacement(
+                    entity = entity,
+                    floorCenter = floorProj,
+                    hologramAnchor = anchorProj,
+                    customObjMesh = customMesh
+                )
+            }.sortedByDescending { it.hologramAnchor.depth }
+        }
+
+        val projectedCenters = remember(projectedPlacements) {
+            projectedPlacements.associate { placement ->
+                placement.entity.slotId to Offset(placement.hologramAnchor.x, placement.hologramAnchor.y)
+            }
+        }
+
+        Canvas(
+            modifier = Modifier
+                .fillMaxSize()
+                .pointerInput(playState.entities, playState.selectedAttackerSlotId, projectedCenters) {
+                    detectTapGestures { tapOffset ->
+                        val hitSlotId = projectedCenters.entries
+                            .minByOrNull { (_, pos) -> hypot(pos.x - tapOffset.x, pos.y - tapOffset.y) }
+                            ?.takeIf { (_, pos) -> hypot(pos.x - tapOffset.x, pos.y - tapOffset.y) <= 68f }
+                            ?.key
+                        if (hitSlotId != null) {
+                            playState.entities.firstOrNull { it.slotId == hitSlotId }?.let { onSlotTap(it) }
+                        } else if (playState.selectedAttackerSlotId != null && !playState.hasOpponentFrontline) {
+                            onDirectAttack()
+                        }
+                    }
+                }
+        ) {
             val w = size.width
             val h = size.height
 
@@ -1265,15 +1582,8 @@ private fun Arena3DSpatialViewport(
                 drawCircle(color = RadiantGold.copy(alpha = 0.6f), radius = 3.5f, center = Offset(topPt.x, topPt.y))
             }
 
-            val sortedEntities = playState.entities.map { entity ->
-                val centerProj = project3D(entity.coord3D, w, h)
-                entity to centerProj
-            }.sortedByDescending { it.second.depth }
-
-            projectedCenters.clear()
-
-            sortedEntities.forEach { (entity, centerProj) ->
-                projectedCenters[entity.slotId] = Offset(centerProj.x, centerProj.y)
+            projectedPlacements.forEach { placement ->
+                val entity = placement.entity
                 val card = entity.card
                 val isSelected = entity.slotId == playState.selectedAttackerSlotId
                 val isTargetable = playState.selectedAttackerSlotId != null && entity.isOpponent && card != null
@@ -1294,36 +1604,64 @@ private fun Arena3DSpatialViewport(
                 val padColor = when {
                     isSelected -> RadiantGold
                     isTargetable -> CrimsonAlert
-                    entity.isOpponent -> CrimsonAlert.copy(alpha = 0.42f)
-                    else -> skin.primaryAccent.copy(alpha = 0.45f)
+                    entity.isOpponent -> CrimsonAlert.copy(alpha = 0.52f)
+                    else -> skin.primaryAccent.copy(alpha = 0.52f)
                 }
-                drawPath(path = padPath, color = padColor.copy(alpha = if (card != null) 0.24f else 0.08f))
-                drawPath(path = padPath, color = padColor.copy(alpha = 0.58f), style = Stroke(width = 1.2f))
+                drawPath(path = padPath, color = padColor.copy(alpha = if (card != null) 0.28f else 0.08f))
+                drawPath(path = padPath, color = padColor.copy(alpha = if (card != null) 0.78f else 0.45f), style = Stroke(width = if (isSelected || isTargetable) 2.2f else 1.2f))
 
                 if (card != null) {
                     val baseY = entity.coord3D.y
-                    val prismHeight = if (entity.isDefenseOrTapped) 0.28f else 0.58f
-
-                    if (baseY > 0.05f) {
-                        val floorCenter = project3D(SpatialCoord3D(entity.coord3D.x, 0f, entity.coord3D.z), w, h)
-                        drawLine(
-                            color = ArenaMagenta.copy(alpha = 0.85f),
-                            start = Offset(floorCenter.x, floorCenter.y),
-                            end = Offset(centerProj.x, centerProj.y),
-                            strokeWidth = 2.4f
-                        )
-                        drawCircle(color = ArenaMagenta, radius = 4f, center = Offset(floorCenter.x, floorCenter.y))
-                    }
+                    val floorCenter = placement.floorCenter
+                    val anchor = placement.hologramAnchor
 
                     val primaryFace = when {
                         isSelected -> RadiantGold
                         isTargetable -> CrimsonAlert
-                        entity.isOpponent -> Color(0xFFFF4D6D)
+                        entity.isOpponent -> CrimsonAlert
                         baseY > 0.1f -> ArenaMagenta
                         else -> skin.primaryAccent
                     }
 
-                    val customObjMesh = resolveMeshForEntity(card)
+                    // Solid Vision light projection cone from glowing floor pad up to the floating hologram card
+                    val conePath = Path().apply {
+                        moveTo(p3.x, p3.y)
+                        lineTo(p2.x, p2.y)
+                        lineTo(anchor.x + 18f, anchor.y + 12f)
+                        lineTo(anchor.x - 18f, anchor.y + 12f)
+                        close()
+                    }
+                    drawPath(
+                        path = conePath,
+                        brush = Brush.verticalGradient(
+                            colors = listOf(
+                                primaryFace.copy(alpha = 0.06f),
+                                primaryFace.copy(alpha = 0.28f * holoGlowAlpha)
+                            ),
+                            startY = anchor.y,
+                            endY = floorCenter.y.coerceAtLeast(anchor.y + 1f)
+                        )
+                    )
+
+                    if (baseY > 0.05f) {
+                        drawLine(
+                            color = ArenaMagenta.copy(alpha = 0.9f),
+                            start = Offset(floorCenter.x, floorCenter.y),
+                            end = Offset(anchor.x, anchor.y),
+                            strokeWidth = 2.6f,
+                            pathEffect = PathEffect.dashPathEffect(floatArrayOf(7f, 5f))
+                        )
+                        drawCircle(color = ArenaMagenta, radius = 4.5f, center = Offset(floorCenter.x, floorCenter.y))
+                    } else {
+                        drawCircle(
+                            color = primaryFace.copy(alpha = 0.72f),
+                            radius = 3.2f,
+                            center = Offset(floorCenter.x, floorCenter.y)
+                        )
+                    }
+
+                    // Preserve optional custom .obj 3D mesh rendering directly on the pad
+                    val customObjMesh = placement.customObjMesh
                     if (customObjMesh != null && customObjMesh.vertices.isNotEmpty() && customObjMesh.faces.isNotEmpty()) {
                         val meshScale = if (entity.isDefenseOrTapped) 0.50f else 0.72f
                         val projectedVerts = customObjMesh.vertices.map { v ->
@@ -1352,46 +1690,9 @@ private fun Arena3DSpatialViewport(
                                 lineTo(c.x, c.y)
                                 close()
                             }
-                            drawPath(triPath, color = primaryFace.copy(alpha = 0.36f))
-                            drawPath(triPath, color = Color.White.copy(alpha = 0.78f), style = Stroke(width = 1.15f))
+                            drawPath(triPath, color = primaryFace.copy(alpha = 0.34f))
+                            drawPath(triPath, color = Color.White.copy(alpha = 0.76f), style = Stroke(width = 1.15f))
                         }
-                        val meshCenter = project3D(
-                            SpatialCoord3D(entity.coord3D.x, baseY + meshScale * 0.5f, entity.coord3D.z),
-                            w,
-                            h
-                        )
-                        projectedCenters[entity.slotId] = Offset(meshCenter.x, meshCenter.y)
-                    } else {
-                        val b0 = project3D(SpatialCoord3D(entity.coord3D.x - 0.30f, baseY, entity.coord3D.z - 0.22f), w, h)
-                        val b1 = project3D(SpatialCoord3D(entity.coord3D.x + 0.30f, baseY, entity.coord3D.z - 0.22f), w, h)
-                        val b2 = project3D(SpatialCoord3D(entity.coord3D.x + 0.30f, baseY, entity.coord3D.z + 0.22f), w, h)
-                        val b3 = project3D(SpatialCoord3D(entity.coord3D.x - 0.30f, baseY, entity.coord3D.z + 0.22f), w, h)
-
-                        val t0 = project3D(SpatialCoord3D(entity.coord3D.x - 0.30f, baseY + prismHeight, entity.coord3D.z - 0.22f), w, h)
-                        val t1 = project3D(SpatialCoord3D(entity.coord3D.x + 0.30f, baseY + prismHeight, entity.coord3D.z - 0.22f), w, h)
-                        val t2 = project3D(SpatialCoord3D(entity.coord3D.x + 0.30f, baseY + prismHeight, entity.coord3D.z + 0.22f), w, h)
-                        val t3 = project3D(SpatialCoord3D(entity.coord3D.x - 0.30f, baseY + prismHeight, entity.coord3D.z + 0.22f), w, h)
-
-                        val frontPath = Path().apply {
-                            moveTo(b3.x, b3.y); lineTo(b2.x, b2.y); lineTo(t2.x, t2.y); lineTo(t3.x, t3.y); close()
-                        }
-                        drawPath(frontPath, color = primaryFace.copy(alpha = 0.42f))
-                        drawPath(frontPath, color = primaryFace, style = Stroke(width = 1.6f))
-
-                        val sidePath = Path().apply {
-                            moveTo(b2.x, b2.y); lineTo(b1.x, b1.y); lineTo(t1.x, t1.y); lineTo(t2.x, t2.y); close()
-                        }
-                        drawPath(sidePath, color = primaryFace.copy(alpha = 0.28f))
-                        drawPath(sidePath, color = primaryFace.copy(alpha = 0.85f), style = Stroke(width = 1.2f))
-
-                        val topPath = Path().apply {
-                            moveTo(t0.x, t0.y); lineTo(t1.x, t1.y); lineTo(t2.x, t2.y); lineTo(t3.x, t3.y); close()
-                        }
-                        drawPath(topPath, color = primaryFace.copy(alpha = 0.68f))
-                        drawPath(topPath, color = Color.White.copy(alpha = 0.85f), style = Stroke(width = 1.4f))
-
-                        val prismCenter = Offset((b2.x + t0.x) * 0.5f, (b2.y + t0.y) * 0.5f)
-                        projectedCenters[entity.slotId] = prismCenter
                     }
                 }
             }
@@ -1414,6 +1715,196 @@ private fun Arena3DSpatialViewport(
             }
         }
 
+        // Solid Vision 3D Floating Hologram Card Projections layered directly at projectedCenters[entity.slotId]
+        val projectionWidthDp = 56.dp
+        val projectionHeightDp = 82.dp
+        val halfProjWPx = with(density) { (projectionWidthDp * 0.5f).toPx() }
+        val halfProjHPx = with(density) { (projectionHeightDp * 0.54f).toPx() }
+
+        projectedPlacements.forEach { placement ->
+            val entity = placement.entity
+            val card = entity.card ?: return@forEach
+            val anchor = projectedCenters[entity.slotId] ?: return@forEach
+            val depthScale = (6.8f / placement.hologramAnchor.depth).coerceIn(0.78f, 1.14f)
+            val isSelected = entity.slotId == playState.selectedAttackerSlotId
+            val isTargetable = playState.selectedAttackerSlotId != null && entity.isOpponent
+
+            val frameColor = when {
+                isSelected -> RadiantGold
+                isTargetable -> CrimsonAlert
+                entity.isOpponent -> CrimsonAlert
+                entity.coord3D.y > 0.1f -> ArenaMagenta
+                else -> skin.primaryAccent
+            }
+            val secondaryGlow = when {
+                isSelected -> RadiantGold
+                entity.isOpponent -> Color(0xFFFF6B81)
+                else -> RadiantGold
+            }
+            val artRes = resolveCardArtResId(card)
+            val artScale = if (artRes == R.drawable.img_card_arcane) 1.28f else 1.0f
+
+            val offsetX = (anchor.x - halfProjWPx).roundToInt()
+            val offsetY = (anchor.y - halfProjHPx).roundToInt()
+
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                modifier = Modifier
+                    .offset { IntOffset(offsetX, offsetY) }
+                    .width(projectionWidthDp)
+                    .zIndex(if (isSelected) 200f else (100f - placement.hologramAnchor.depth))
+                    .graphicsLayer {
+                        scaleX = depthScale * (if (isSelected) 1.08f else 1f)
+                        scaleY = depthScale * (if (isSelected) 1.08f else 1f)
+                    }
+                    .clickable(enabled = !playState.isFinished) { onSlotTap(entity) }
+                    .testTag("arena_3d_holo_${entity.slotId}")
+            ) {
+                // Floating elevation badge whenever unit is airborne (coord3D.y > 0.1f)
+                if (entity.coord3D.y > 0.1f) {
+                    Box(
+                        modifier = Modifier
+                            .padding(bottom = 2.dp)
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(ArenaMagenta.copy(alpha = 0.92f))
+                            .border(0.8.dp, Color.White.copy(alpha = 0.85f), RoundedCornerShape(4.dp))
+                            .padding(horizontal = 4.dp, vertical = 1.dp)
+                    ) {
+                        Text(
+                            text = "▲ Y ${"%.1f".format(entity.coord3D.y)}",
+                            fontSize = 7.sp,
+                            lineHeight = 8.sp,
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = FontWeight.Black,
+                            color = Color.White,
+                            maxLines = 1
+                        )
+                    }
+                }
+
+                // Miniature Clipped Holographic Card Illustration Frame
+                Box(
+                    modifier = Modifier
+                        .width(48.dp)
+                        .height(if (entity.isDefenseOrTapped) 42.dp else 56.dp)
+                        .shadow(
+                            elevation = if (isSelected || isTargetable) 10.dp else 6.dp,
+                            shape = RoundedCornerShape(7.dp),
+                            ambientColor = frameColor,
+                            spotColor = frameColor
+                        )
+                        .clip(RoundedCornerShape(7.dp))
+                        .background(ArenaObsidian.copy(alpha = 0.92f))
+                        .border(
+                            width = if (isSelected || isTargetable) 2.dp else 1.5.dp,
+                            brush = Brush.linearGradient(
+                                listOf(
+                                    frameColor.copy(alpha = holoGlowAlpha),
+                                    secondaryGlow.copy(alpha = 0.88f),
+                                    frameColor.copy(alpha = holoGlowAlpha)
+                                )
+                            ),
+                            shape = RoundedCornerShape(7.dp)
+                        )
+                ) {
+                    Image(
+                        painter = painterResource(id = artRes),
+                        contentDescription = card.name,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .graphicsLayer {
+                                scaleX = artScale
+                                scaleY = artScale
+                                rotationZ = if (entity.isDefenseOrTapped) -90f else 0f
+                            }
+                    )
+                    // Translucent Solid Vision holographic sheen overlay
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(
+                                Brush.verticalGradient(
+                                    listOf(
+                                        frameColor.copy(alpha = 0.16f),
+                                        Color.Transparent,
+                                        ArenaObsidian.copy(alpha = 0.72f)
+                                    )
+                                )
+                            )
+                    )
+                    // Subtle top name micro-ribbon
+                    Text(
+                        text = card.name,
+                        fontSize = 6.5.sp,
+                        lineHeight = 7.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = Color.White,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .fillMaxWidth()
+                            .background(Color.Black.copy(alpha = 0.58f))
+                            .padding(horizontal = 2.dp, vertical = 1.dp)
+                    )
+                    if (isTargetable) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.Center)
+                                .clip(RoundedCornerShape(4.dp))
+                                .background(CrimsonAlert.copy(alpha = 0.9f))
+                                .padding(horizontal = 3.dp, vertical = 1.dp)
+                        ) {
+                            Text(
+                                text = "⚔ HIT",
+                                fontSize = 7.sp,
+                                fontWeight = FontWeight.Black,
+                                color = Color.White
+                            )
+                        }
+                    } else if (entity.isDefenseOrTapped) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.BottomEnd)
+                                .padding(2.dp)
+                                .clip(RoundedCornerShape(3.dp))
+                                .background(ElectricCyan.copy(alpha = 0.88f))
+                                .padding(horizontal = 3.dp, vertical = 0.5.dp)
+                        ) {
+                            Text(
+                                text = "DEF",
+                                fontSize = 6.sp,
+                                fontWeight = FontWeight.Black,
+                                color = ArenaObsidian
+                            )
+                        }
+                    }
+                }
+
+                // High-Contrast Floating ATK / DEF Plaque directly beneath the 3D hologram
+                Box(
+                    modifier = Modifier
+                        .padding(top = 2.dp)
+                        .clip(RoundedCornerShape(5.dp))
+                        .background(ArenaObsidian.copy(alpha = 0.92f))
+                        .border(1.dp, frameColor.copy(alpha = 0.92f), RoundedCornerShape(5.dp))
+                        .padding(horizontal = 4.dp, vertical = 1.5.dp)
+                ) {
+                    Text(
+                        text = "${card.attack}/${card.defense}",
+                        fontSize = 8.sp,
+                        lineHeight = 9.sp,
+                        fontFamily = FontFamily.Monospace,
+                        fontWeight = FontWeight.Black,
+                        color = if (isSelected) RadiantGold else Color.White,
+                        maxLines = 1
+                    )
+                }
+            }
+        }
+
         val objSuffix = if (mountedObjMeshes.isNotEmpty()) " • OBJ: ${mountedObjMeshes.size}" else ""
         Text(
             text = "3D SPACE • Orbit (${yawDeg.toInt()}°/${pitchDeg.toInt()}°)$objSuffix",
@@ -1423,6 +1914,7 @@ private fun Arena3DSpatialViewport(
             modifier = Modifier
                 .align(Alignment.TopStart)
                 .padding(8.dp)
+                .zIndex(300f)
                 .clip(RoundedCornerShape(6.dp))
                 .background(ArenaObsidian.copy(alpha = 0.78f))
                 .padding(horizontal = 8.dp, vertical = 4.dp)
@@ -1433,6 +1925,7 @@ private fun Arena3DSpatialViewport(
             modifier = Modifier
                 .align(Alignment.TopEnd)
                 .padding(8.dp)
+                .zIndex(300f)
                 .clip(RoundedCornerShape(8.dp))
                 .background(ArenaSurface.copy(alpha = 0.9f))
                 .border(1.dp, RadiantGold.copy(alpha = 0.6f), RoundedCornerShape(8.dp))
